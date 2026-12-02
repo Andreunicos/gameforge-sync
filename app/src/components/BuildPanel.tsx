@@ -4,6 +4,8 @@ import {
   TARGETS,
   appIdFor,
   buildState,
+  buildWithoutOptimizing,
+  cancelOptimize,
   downloadOld,
   nextVersion,
   onBuild,
@@ -34,6 +36,16 @@ function size(n: number) {
   return n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.ceil(n / 1e3)} KB`;
 }
 
+const optKey = (roomId: string) => `gfs-opt-${roomId}`;
+function loadOpt(roomId: string) {
+  try {
+    const o = JSON.parse(localStorage.getItem(optKey(roomId)) ?? "{}") as { minify?: boolean; sourcemap?: boolean };
+    return { minify: o.minify !== false, sourcemap: o.sourcemap === true };
+  } catch {
+    return { minify: true, sourcemap: false };
+  }
+}
+
 function elapsed(ms: number) {
   const s = Math.floor((Date.now() - ms) / 1000);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -59,6 +71,15 @@ export function BuildPanel({
   const [targets, setTargets] = useState<Set<Target>>(() => new Set<Target>(["web", "android-apk"]));
   const [version, setVersion] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [opt, setOptState] = useState(() => loadOpt(room.id));
+  const setOpt = (o: typeof opt) => {
+    setOptState(o);
+    try {
+      localStorage.setItem(optKey(room.id), JSON.stringify(o));
+    } catch {
+      /* ignora */
+    }
+  };
   const [, tick] = useState(0);
 
   useEffect(() => watchBuilds(room.id, setHistory), [room.id]);
@@ -70,7 +91,7 @@ export function BuildPanel({
     return () => window.clearInterval(t);
   }, []);
 
-  const running = st.phase === "enviando" || st.phase === "compilando" || st.phase === "baixando";
+  const running = st.phase === "otimizando" || st.phase === "enviando" || st.phase === "compilando" || st.phase === "baixando";
   const desktop = isTauri();
 
   const toggle = (t: Target) =>
@@ -95,7 +116,7 @@ export function BuildPanel({
     }
     entry = entry && files.some((f) => f.path === entry) ? entry : findEntry(files.map((f) => f.path));
     if (!entry) return setError("O jogo precisa de uma página .html (index.html).");
-    void runBuild({ room, files, targets: TARGETS.map((t) => t.id).filter((t) => targets.has(t)), version: v, entry, by: me });
+    void runBuild({ room, files, targets: TARGETS.map((t) => t.id).filter((t) => targets.has(t)), version: v, entry, by: me, optimize: opt.minify ? { sourcemap: opt.sourcemap && desktop } : null });
   };
 
   return (
@@ -129,6 +150,21 @@ export function BuildPanel({
                 {targets.has("android-apk") || targets.has("android-aab") ? `Android: ${appIdFor(room)}` : ""}
               </span>
             </div>
+            <div className="build-opt" style={{ marginTop: 12 }}>
+              <b className="small">Otimizar o build</b>
+              <label className="row small" style={{ gap: 6 }}>
+                <input type="checkbox" checked={opt.minify} onChange={(e) => setOpt({ ...opt, minify: e.target.checked })} />
+                <span>
+                  Minificar e juntar <span className="muted">· deixa o jogo menor e mais rápido de abrir (o código continua legível no navegador; sem ofuscação)</span>
+                </span>
+              </label>
+              <label className="row small" style={{ gap: 6, opacity: opt.minify ? 1 : 0.5 }}>
+                <input type="checkbox" disabled={!opt.minify || !desktop} checked={opt.sourcemap && opt.minify && desktop} onChange={(e) => setOpt({ ...opt, sourcemap: e.target.checked })} />
+                <span>
+                  Sourcemap <span className="muted">· salva só na pasta local do build (sourcemaps/), nunca vai para a fábrica nem para web/</span>
+                </span>
+              </label>
+            </div>
             {!desktop && <p className="small muted">No navegador só dá para gerar o Web. Android, Windows e Linux pelo app do PC.</p>}
             <button className="primary build-go" disabled={!targets.size} onClick={start}>
               🔨 BUILD
@@ -140,6 +176,7 @@ export function BuildPanel({
           <div className="build-progress">
             <div className="row">
               <b className="grow">
+                {st.phase === "otimizando" && "Otimizando o jogo…"}
                 {st.phase === "enviando" && "Enviando o jogo para a fábrica…"}
                 {st.phase === "compilando" && "Compilando na nuvem…"}
                 {st.phase === "baixando" && "Baixando os arquivos…"}
@@ -156,7 +193,31 @@ export function BuildPanel({
                 </div>
               ))}
             </div>
+            {st.phase === "otimizando" && (
+              <div className="row small" style={{ gap: 8 }}>
+                <progress className="grow" max={st.opt?.total ?? 1} value={st.opt?.done ?? 0} />
+                <span className="muted ellipsis" style={{ maxWidth: 200 }}>{st.opt?.label ?? "iniciando…"}</span>
+                <button className="ghost small" onClick={() => cancelOptimize(room.id)}>Cancelar</button>
+              </div>
+            )}
+            {st.report && (
+              <p className="small">
+                ⚡ Otimizado: {size(st.report.before)} → <b>{size(st.report.after)}</b> ({Math.max(0, Math.round((1 - st.report.after / st.report.before) * 100))}% menor) em{" "}
+                {(st.report.ms / 1000).toFixed(1)} s
+                {st.report.libs.length > 0 && ` · ${st.report.libs.length} biblioteca(s) embutida(s)`}
+                {st.report.warnings.map((w) => (
+                  <span key={w} className="muted" style={{ display: "block" }}>
+                    ⚠️ {w}
+                  </span>
+                ))}
+              </p>
+            )}
             {st.error && <div className="error-box">{st.error}</div>}
+            {st.offerPlain && st.phase === "erro" && (
+              <button className="primary" onClick={() => buildWithoutOptimizing(room.id)}>
+                Gerar sem otimizar
+              </button>
+            )}
             {st.files.length > 0 && (
               <div className="build-files">
                 {st.files.map((f) => (

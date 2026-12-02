@@ -22,6 +22,8 @@ import {
   type Timestamp,
 } from "firebase/firestore";
 import { db } from "./firebase";
+import type { OptOptions, OptResult } from "./optimize";
+import { optimizeInWorker, type OptRun } from "./optimizeRun";
 import { buildPreview, findEntry } from "./preview";
 import { roomSlug } from "./sync/folderMirror";
 import { countWrite } from "./usage";
@@ -62,7 +64,7 @@ export interface BuildRecord {
 export type JobState = "fila" | "compilando" | "pronto" | "erro" | "pulado";
 
 export interface BuildState {
-  phase: "idle" | "enviando" | "compilando" | "baixando" | "pronto" | "erro";
+  phase: "idle" | "otimizando" | "enviando" | "compilando" | "baixando" | "pronto" | "erro";
   targets: Target[];
   jobs: Partial<Record<"web" | "android" | "windows" | "linux", JobState>>;
   startedAt: number;
@@ -70,6 +72,12 @@ export interface BuildState {
   files: { name: string; size: number }[];
   error?: string;
   runUrl?: string;
+  /** Progresso da etapa Otimizar. */
+  opt?: { done: number; total: number; label: string };
+  /** Resultado da otimização (tamanho antes → depois, tempo, avisos). */
+  report?: Pick<OptResult, "before" | "after" | "ms" | "warnings" | "libs" | "bundledPages" | "minified">;
+  /** A otimização falhou: oferece gerar sem otimizar. */
+  offerPlain?: boolean;
 }
 
 // ── estado por sala (o build continua mesmo fechando o painel) ────────────
@@ -155,11 +163,15 @@ export function watchBuilds(roomId: string, cb: (b: BuildRecord[]) => void) {
 
 export interface BuildParams {
   room: Room;
-  files: RemoteFile[];
+  files: Pick<RemoteFile, "path" | "content">[];
   targets: Target[];
   version: string;
   entry: string | null;
   by: Author;
+  /** Etapa Otimizar (minificar e juntar). Ausente = gera como está. */
+  optimize?: OptOptions | null;
+  /** false = a fábrica pula o teste de carregamento (build.json {"smoke": false}). */
+  smoke?: boolean;
 }
 
 async function roomBuildDir(room: Room, version: string) {
@@ -167,7 +179,7 @@ async function roomBuildDir(room: Room, version: string) {
   return join(roomDir, "builds", stamp(version));
 }
 
-function webExport(p: BuildParams) {
+function webExport(p: Pick<BuildParams, "room" | "files" | "entry">) {
   const byPath = new Map(p.files.map((f) => [f.path, f.content]));
   const entry = p.entry && byPath.has(p.entry) ? p.entry : findEntry([...byPath.keys()]);
   return buildPreview({ paths: [...byPath.keys()], contentOf: (x) => byPath.get(x), assetsBase: p.room.assetsBase, entry, standalone: true });
@@ -182,26 +194,73 @@ function downloadInBrowser(name: string, html: string) {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
-export async function runBuild(p: BuildParams) {
-  const roomId = p.room.id;
-  if (["enviando", "compilando", "baixando"].includes(buildState(roomId).phase)) throw new Error("Já tem um build rodando nesta sala.");
+const running = new Map<string, OptRun>();
+const lastParams = new Map<string, BuildParams>();
+
+/** Cancela a otimização em andamento (depois dela o build na nuvem segue sozinho). */
+export const cancelOptimize = (roomId: string) => running.get(roomId)?.cancel();
+
+/** Depois de uma falha na otimização: gera do jeito de antes. */
+export function buildWithoutOptimizing(roomId: string) {
+  const p = lastParams.get(roomId);
+  if (p) void runBuild({ ...p, optimize: null });
+}
+
+export async function runBuild(p0: BuildParams) {
+  const roomId = p0.room.id;
+  if (["otimizando", "enviando", "compilando", "baixando"].includes(buildState(roomId).phase)) throw new Error("Já tem um build rodando nesta sala.");
+  lastParams.set(roomId, p0);
+  let p = p0;
   const slug = roomSlug(p.room.name);
   const cloud = p.targets.filter((t): t is Exclude<Target, "web"> => t !== "web");
   const jobs: BuildState["jobs"] = {};
   if (p.targets.includes("web")) jobs.web = "compilando";
   for (const t of cloud) jobs[JOB_OF[t] as "android" | "windows" | "linux"] = "fila";
-  set(roomId, { phase: "enviando", targets: p.targets, jobs, startedAt: Date.now(), files: [], error: undefined, dir: undefined, runUrl: undefined });
+  set(roomId, {
+    phase: p.optimize ? "otimizando" : "enviando",
+    targets: p.targets,
+    jobs,
+    startedAt: Date.now(),
+    files: [],
+    error: undefined,
+    dir: undefined,
+    runUrl: undefined,
+    opt: undefined,
+    report: undefined,
+    offerPlain: false,
+  });
 
   const files: { name: string; size: number }[] = [];
+  let dir: string | undefined;
   try {
+    // 0) Otimizar: minifica e junta (Worker). Os dois destinos (Web e fábrica) recebem o resultado; falha = nada pela metade.
+    if (p.optimize) {
+      let res: OptResult;
+      try {
+        const run = optimizeInWorker(p.files, p.optimize, (done, total, label) => set(roomId, { opt: { done, total, label } }));
+        running.set(roomId, run);
+        res = await run.promise;
+      } catch (e) {
+        set(roomId, { offerPlain: true });
+        throw new Error(`Otimização falhou: ${e instanceof Error ? e.message : String(e)}`);
+      } finally {
+        running.delete(roomId);
+      }
+      p = { ...p, files: res.files };
+      set(roomId, { phase: "enviando", opt: undefined, report: res });
+      // Sourcemap: só na pasta local de builds (nunca na fábrica nem em web/).
+      if (res.maps.length && isTauri()) {
+        dir = await roomBuildDir(p.room, p.version);
+        for (const m of res.maps) await invoke("write_build_file", { dir, name: `sourcemaps/${m.name}`, content: m.content });
+      }
+    }
     // 1) Web: gerado aqui, na hora.
-    let dir: string | undefined;
     if (p.targets.includes("web")) {
       const { html } = webExport(p);
       if (!isTauri()) {
         downloadInBrowser(`${slug}-${p.version}.html`, html);
       } else {
-        dir = await roomBuildDir(p.room, p.version);
+        dir ??= await roomBuildDir(p.room, p.version);
         await invoke("write_build_file", { dir, name: `${slug}-${p.version}-web.html`, content: html });
         for (const f of p.files) await invoke("write_build_file", { dir, name: `web/${f.path}`, content: f.content });
         files.push({ name: `${slug}-${p.version}-web.html`, size: html.length }, { name: "web/ (pasta para hospedar)", size: 0 });
@@ -220,7 +279,7 @@ export async function runBuild(p: BuildParams) {
     const tag = branch.replace(/\//g, "-");
     const main = await gh<{ object: { sha: string } }>(token, "/git/ref/heads/main");
     const base = await gh<{ tree: { sha: string } }>(token, `/git/commits/${main.object.sha}`);
-    const meta = { name: p.room.name, slug, appId: appIdFor(p.room), version: p.version, entry: p.entry ?? "index.html" };
+    const meta = { name: p.room.name, slug, appId: appIdFor(p.room), version: p.version, entry: p.entry ?? "index.html", optimized: !!p.optimize, ...(p.smoke === false ? { smoke: false } : {}) };
     // Um blob por arquivo: a árvore com o conteúdo inline estoura o limite do GitHub ("input too large") em jogos de vários MB.
     // Poucas requisições (o GitHub bloqueia rajadas: "secondary rate limit"): arquivos grandes viram blob, os pequenos vão
     // inline em lotes de ~900 KB, e cada lote é uma árvore encadeada na anterior.
@@ -281,6 +340,7 @@ export async function runBuild(p: BuildParams) {
 
     // 3) Acompanha cada plataforma.
     let conclusion = "";
+    let smokeFailed = false;
     for (;;) {
       await sleep(10_000);
       const [run, jobList] = await Promise.all([
@@ -289,6 +349,7 @@ export async function runBuild(p: BuildParams) {
       ]);
       const next = { ...buildState(roomId).jobs };
       for (const j of jobList.jobs) {
+        if (j.name === "smoke" && j.conclusion === "failure") smokeFailed = true;
         if (!["android", "windows", "linux"].includes(j.name)) continue;
         const k = j.name as "android" | "windows" | "linux";
         if (!(k in next)) continue;
@@ -329,7 +390,12 @@ export async function runBuild(p: BuildParams) {
     const failed = Object.values(buildState(roomId).jobs).includes("erro");
     const status: BuildRecord["status"] = !assets.length ? "failure" : failed || conclusion !== "success" ? "partial" : "success";
     await updateDoc(rec, { status, files: files.filter((f) => f.size > 0) }).catch(() => {});
-    if (status === "failure") throw new Error("Nenhuma plataforma compilou. Veja o motivo no link do GitHub.");
+    if (status === "failure")
+      throw new Error(
+        smokeFailed
+          ? "O teste de carregamento do jogo falhou (erro do jogo ao abrir: exceção, arquivo faltando ou \"is not defined\"). Veja o log do job smoke no link do GitHub; build.json {\"smoke\": false} pula o teste."
+          : "Nenhuma plataforma compilou. Veja o motivo no link do GitHub.",
+      );
     set(roomId, { phase: "pronto", dir });
     if (dir) void invoke("reveal_build", { dir }).catch(() => {});
   } catch (e) {

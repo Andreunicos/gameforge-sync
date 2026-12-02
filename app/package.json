@@ -30,6 +30,7 @@
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.13.1",
     "codemirror": "^6.0.2",
+    "esbuild-wasm": "^0.28.2",
     "firebase": "^12.19.0",
     "node-diff3": "^3.2.1",
     "react": "^19.1.0",
