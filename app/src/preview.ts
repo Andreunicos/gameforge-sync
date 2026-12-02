@@ -94,6 +94,10 @@ export function buildPreview(input: PreviewInput): { html: string; warnings: str
   }
 
   const moduleCache = new Map<string, string>();
+  // Nome solto ("three", "@x/y", "three/addons/..."): quem resolve é o importmap do index.html, que continua na página.
+  let mapKeys: string[] = [];
+  const isBare = (spec: string) => !/^(\.{0,2}\/|[a-z][a-z0-9+.-]*:|\/\/)/i.test(spec);
+  const mapped = (spec: string) => mapKeys.some((k) => k === spec || (k.endsWith("/") && spec.startsWith(k)));
   const moduleUrl = (path: string, stack: string[]): string | null => {
     const cached = moduleCache.get(path);
     if (cached) return cached;
@@ -104,6 +108,10 @@ export function buildPreview(input: PreviewInput): { html: string; warnings: str
       return null;
     }
     const rewritten = rewriteNav(code).replace(IMPORT_RE, (all, head: string, q: string, spec: string) => {
+      if (isBare(spec)) {
+        if (!mapped(spec)) warnings.push(`${path}: "${spec}" não está no importmap do index.html.`);
+        return all;
+      }
       const target = resolvePath(path, spec);
       if (target === null) return all;
       const url = moduleUrl(target, [...stack, path]);
@@ -113,12 +121,18 @@ export function buildPreview(input: PreviewInput): { html: string; warnings: str
       }
       return `${head}${q}${url}${q}`;
     });
-    const url = "data:text/javascript;charset=utf-8," + encodeURIComponent(rewritten + `\n//# sourceURL=${path}`);
+    // encodeURIComponent não escapa ' : sem o replace, um import com aspas simples quebra quando o módulo tem apóstrofo.
+    const url = "data:text/javascript;charset=utf-8," + encodeURIComponent(rewritten + `\n//# sourceURL=${path}`).replace(/'/g, "%27");
     moduleCache.set(path, url);
     return url;
   };
 
   const doc = new DOMParser().parseFromString(input.contentOf(entry) ?? "", "text/html");
+  try {
+    for (const s of Array.from(doc.querySelectorAll('script[type="importmap"]'))) mapKeys.push(...Object.keys(JSON.parse(s.textContent ?? "{}").imports ?? {}));
+  } catch {
+    /* importmap inválido: o navegador mostra o erro */
+  }
 
   for (const s of Array.from(doc.querySelectorAll("script[src]"))) {
     const target = resolvePath(entry, s.getAttribute("src")!);
@@ -142,6 +156,7 @@ export function buildPreview(input: PreviewInput): { html: string; warnings: str
   // Módulos inline com imports relativos
   for (const s of Array.from(doc.querySelectorAll('script[type="module"]:not([src])'))) {
     s.textContent = rewriteNav(s.textContent ?? "").replace(IMPORT_RE, (all, head: string, q: string, spec: string) => {
+      if (isBare(spec)) return all;
       const target = resolvePath(entry, spec);
       const url = target === null ? null : moduleUrl(target, []);
       return url ? `${head}${q}${url}${q}` : all;
