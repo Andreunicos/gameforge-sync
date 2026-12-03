@@ -302,6 +302,11 @@ export const UNREAL_CONTENT_RULE = `## Content pela sala (vale mais que qualquer
 - Espaço grátis é curto (1 GB no total): não gere arquivos grandes sem a sua pessoa pedir.
 `;
 
+export const UNREAL_SAVE_RULE = `## Salve a cada passo (a sala é em tempo real)
+- Trabalhando pelo Unreal (unreal-mcp), SALVE os assets e o mapa que VOCÊ modificou ao fim de cada passo pequeno, sem esperar a tarefa inteira nem pedir. Só salvando o arquivo vai para os outros PCs e a reserva é liberada.
+- Salve só o que você mesmo mudou. Se já havia mudança não salva da sua pessoa no mesmo asset, pergunte antes.
+`;
+
 /** Sons/imagens pelo app (assets.ts). Salas Godot antigas ganham esta seção no fim do CLAUDE.md (pasta do Claude). */
 export const GODOT_ASSETS_RULE = `## Sons, imagens, fontes e modelos (vale mais que qualquer "não sincroniza" acima)
 - Com o app aberto, .ogg .wav .mp3 .png .jpg .webp .ttf .otf .glb .gltf que você colocar dentro da pasta do projeto Godot sobem sozinhos para os outros PCs (até 25 MB por arquivo; prefira .ogg para som e música). O .import ao lado (som.ogg.import) vai junto como texto: não edite.
