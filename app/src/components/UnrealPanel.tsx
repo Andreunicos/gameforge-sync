@@ -1,7 +1,7 @@
 import { useState, useSyncExternalStore } from "react";
 import { assetCommands, assetView, assetsEnabled, mbText, onAssetView, setAssetsEnabled } from "../assets";
 import { claimAsset, claimKey, hhmm, releaseAsset, type Claim } from "../claims";
-import { mapName } from "../unreal";
+import { autosaveOn, mapName, setAutosave } from "../unreal";
 import type { Author, Presence, Room } from "../types";
 import { DiversionBox } from "./DiversionBox";
 import { GitContentBox } from "./GitContentBox";
@@ -178,6 +178,7 @@ export function UnrealPanel({
 function ContentBox({ roomId }: { roomId: string }) {
   const v = useSyncExternalStore(onAssetView, assetView);
   const [on, setOn] = useState(() => assetsEnabled(roomId));
+  const [save, setSave] = useState(autosaveOn);
   const live = v.roomId === roomId;
   return (
     <>
@@ -194,6 +195,18 @@ function ContentBox({ roomId }: { roomId: string }) {
             }}
           />
           Enviar e receber o Content/ sozinho neste PC
+        </label>
+        <label className="row">
+          <input
+            type="checkbox"
+            style={{ width: "auto" }}
+            checked={save}
+            onChange={(e) => {
+              setSave(e.target.checked);
+              setAutosave(e.target.checked);
+            }}
+          />
+          Salvar sozinho no Unreal (8 s depois de modificar, inclusive testes)
         </label>
         {!live ? (
           <p className="muted">Ligue a pasta do Claude (botão na barra da sala) para começar.</p>
@@ -217,7 +230,7 @@ function ContentBox({ roomId }: { roomId: string }) {
             ))}
           </>
         )}
-        <p className="muted">Até 25 MB por arquivo. Arquivo que você já tem só é atualizado com o Unreal fechado. Apagar ou renomear não passa para os outros.</p>
+        <p className="muted">Até 25 MB por arquivo. Com o Unreal aberto, a atualização entra quando não há nada sem salvar e o mapa reabre. Apagar ou renomear não passa para os outros.</p>
       </div>
     </>
   );

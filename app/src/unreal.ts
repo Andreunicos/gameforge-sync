@@ -282,6 +282,10 @@ async function readSnap(dir: string): Promise<UeSnap | null> {
 /** O editor deste projeto está aberto? (o script de presença deu sinal de vida há menos de 30 s) */
 export const editorAlive = async (dir: string) => (await readSnap(dir)) !== null;
 
+/** Salvar sozinho no Unreal (por PC, ligado por padrão). */
+export const autosaveOn = () => localStorage.getItem("gfs-ue-autosave") !== "0";
+export const setAutosave = (on: boolean) => localStorage.setItem("gfs-ue-autosave", on ? "1" : "0");
+
 /**
  * Lê o que o editor desta pessoa manda (a cada 2 s), publica mapa + seleção na presença e reserva sozinho o que
  * ela modificou (30 min, renovada enquanto continua modificado, liberada 30 s depois de salvar). Avisa se o modificado está reservado por outra
@@ -386,7 +390,16 @@ export function useUnrealLive(roomId: string, sync: RoomSync, me: Author, dir: s
       }
     };
 
+    // O script do editor lê isto: salvar sozinho (e o que NÃO salvar: reservado por outra pessoa).
+    const writeControl = async () => {
+      const now = Date.now();
+      const block = claimsRef.current.filter((c) => c.uid !== me.uid && c.exp > now).map((c) => c.path);
+      const data = JSON.stringify({ t: Math.floor(now / 1000), autosave: autosaveOn(), block });
+      await writeTextFile(await join(dir, ".gfs", "ue-control.json"), data);
+    };
+
     const tick = async () => {
+      void writeControl().catch((e) => console.warn("ue-control.json:", e));
       const s = await readSnap(dir);
       if (!alive) return;
       if (s) {

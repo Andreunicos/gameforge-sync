@@ -7,7 +7,7 @@ import UE_PRESENCE_PY from "../ue/gameforge_presence.py?raw";
 
 /** Hash (FNV-1a, fim de linha LF) das versões antigas do gameforge_presence.py: a pasta do Claude troca o script da sala
  * pelo novo só se ele ainda é uma delas, intacta (nunca por cima de um script que alguém mexeu). */
-export const OLD_UE_PRESENCE = [0xab50e001]; // v0.3.1
+export const OLD_UE_PRESENCE = [0xab50e001, 0xb3a2a58e]; // v0.3.1, v0.3.9
 export function textHash(s: string): number {
   let h = 0x811c9dc5;
   for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0;
@@ -296,7 +296,7 @@ export const GODOT_RULES = `## Godot pela linha de comando
 
 /** Content/ da sala Unreal pelo app (assets.ts): salas novas e antigas ganham no fim do CLAUDE.md. */
 export const UNREAL_CONTENT_RULE = `## Content pela sala (vale mais que qualquer "não sincroniza" acima)
-- Com o app aberto, o que você SALVA em Content/ (.uasset, .umap e fontes de arte, até 25 MB por arquivo) vai sozinho para os outros PCs. Arquivo novo chega com o Unreal deles aberto; atualização de arquivo que eles já têm espera o Unreal fechar.
+- Com o app aberto, o que você SALVA em Content/ (.uasset, .umap e fontes de arte, até 25 MB por arquivo) vai sozinho para os outros PCs. Arquivo novo chega com o Unreal deles aberto; atualização de arquivo que eles já têm entra com o Unreal aberto (o mapa reabre).
 - Apagar, renomear e mover NÃO propagam (o nome antigo continua nos outros). Evite fazer em lote.
 - Binário não tem merge: se dois salvam o mesmo asset, fica o mais novo. Continue lendo .gfs/ASSETS.md antes de mexer.
 - Espaço grátis é curto (1 GB no total): não gere arquivos grandes sem a sua pessoa pedir.

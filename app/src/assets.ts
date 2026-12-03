@@ -392,6 +392,8 @@ export interface AssetMirrorDeps {
   activity: (path: string, created: boolean, size: number) => Promise<void>;
 }
 
+const stagedRel = (rel: string) => `.gfs/ue-in/${rel}`;
+
 export class AssetMirror {
   readonly roomId: string;
   private local: Record<string, LocalEntry> = {};
@@ -434,7 +436,7 @@ export class AssetMirror {
     }
     if (this.on) this.subscribe();
     this.day = quotaDay(Date.now());
-    this.retry = window.setInterval(() => void this.tick().catch((e) => this.fail(e)), 10_000);
+    this.retry = window.setInterval(() => void this.tick().catch((e) => this.fail(e)), 3000);
     this.refresh();
   }
 
@@ -444,13 +446,17 @@ export class AssetMirror {
       this.day = quotaDay(Date.now());
       await this.syncNow();
     }
-    if (!this.deferred.size || (await this.d.locked!())) return;
-    this.warned.delete("locked");
-    for (const key of this.deferred.keys()) {
+    if (!this.deferred.size) return;
+    const open = await this.d.locked!();
+    for (const [key, old] of this.deferred) {
+      // Editor aberto: espera o script dele pegar o arquivo de .gfs/ue-in. Fechado: aplicamos aqui.
+      const staged = await this.statOf(stagedRel(old.path));
+      if (open && staged) continue;
+      if (staged) await remove(await this.abs(stagedRel(old.path)));
+      this.deferred.delete(key);
       const m = this.remote.get(key);
       if (m) this.enqueue(m.path, () => this.applyRemote(m));
     }
-    this.deferred.clear();
   }
 
   async stop() {
@@ -607,6 +613,10 @@ export class AssetMirror {
     if (bytes.length !== st.size) return this.onDisk(rel); // ainda gravando: espera parar
     const sha = await sha256Hex(bytes);
     const m = this.remote.get(rel.toLowerCase());
+    // Salvei uma versão minha: a que esperava para entrar não pode passar por cima dela.
+    if (this.d.locked && localAction(e, sha, m) === "subir" && this.deferred.delete(rel.toLowerCase())) {
+      await remove(await this.abs(stagedRel(rel))).catch(() => {});
+    }
     if (localAction(e, sha, m) !== "subir") return this.setLocal(rel, { sha, size: st.size, mtime: st.mtime });
     if (this.paused) return this.item(rel, "cota", this.paused);
     if (!canSpend("up", bytes.length)) {
@@ -651,12 +661,6 @@ export class AssetMirror {
     }
     if (act === "anotar") return this.setLocal(rel, { sha: m.sha256, size: st!.size, mtime: st!.mtime });
     if (act === "subir") return this.localChanged(rel, true);
-    if (st && (await this.d.locked?.())) {
-      this.deferred.set(rel.toLowerCase(), m);
-      this.item(rel, "erro", "espera o Unreal fechar para atualizar");
-      this.warnOnce("locked", "info", `${m.name} atualizou ${rel}: feche o Unreal para receber.`);
-      return;
-    }
     if (this.paused) return this.item(rel, "cota", this.paused);
     if (!canSpend("down", m.size)) {
       this.item(rel, "cota", "cota de download de hoje acabou");
@@ -665,6 +669,13 @@ export class AssetMirror {
     }
     const bytes = await this.slot(rel, "baixando", () => withRetry(() => downloadAsset(this.roomId, m)));
     addQuota("down", bytes.length);
+    // Editor aberto segura o arquivo: quem troca é o script do GameForge dentro dele (guarda cópia em .gfs/backup).
+    if (st && (await this.d.locked?.())) {
+      await this.writeAtomic(stagedRel(rel), bytes);
+      this.deferred.set(rel.toLowerCase(), m);
+      this.item(rel, "baixando", `de ${m.name}: o Unreal aplica quando não houver nada sem salvar`);
+      return;
+    }
     if (act === "guardar-e-baixar" && !(await this.backup(rel))) {
       this.item(rel, "erro", `${m.name} mandou outra versão e este app não consegue guardar a sua: atualize o app`);
       return;
