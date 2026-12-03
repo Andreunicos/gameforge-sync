@@ -195,7 +195,7 @@ export function assetsMd(claims: Claim[], meUid: string, now: number, live = "",
   return `# Reservas de assets (Content/)
 Gerado pelo app GameForge Sync (não edite; não sincroniza). Caminho terminado em / = pasta: vale para tudo dentro.
 Só mexa em asset reservado para VOCÊ. Sem reserva: peça à pessoa para reservar no botão 🔒 Unreal do app.
-"auto:" = o app reservou sozinho porque a pessoa modificou o asset no editor (vence em 30 min se parar de mexer).
+"auto:" = o app reservou sozinho porque a pessoa modificou o asset no editor (liberada 30 s depois de salvar; sem salvar, vence em 30 min).
 Se o app estiver fechado, esta lista está velha: não mexa em asset.
 ${project ? `O projeto está em ${project}/: Content/... abaixo = ${project}/Content/... nesta pasta.\n` : ""}
 ${rows.length ? rows.join("\n") : "Nenhuma reserva ativa."}

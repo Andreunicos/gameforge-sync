@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { join } from "@tauri-apps/api/path";
 import { exists, readDir, readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
-import { autoClaim, claimKey, hhmm, overlaps, type Claim } from "./claims";
+import { autoClaim, claimKey, hhmm, overlaps, releaseAsset, type Claim } from "./claims";
 import { UE_PROJECT_SKIP } from "./sync/fileKinds";
 import type { RoomSync } from "./sync/roomSync";
 import type { Author, Presence } from "./types";
@@ -284,7 +284,7 @@ export const editorAlive = async (dir: string) => (await readSnap(dir)) !== null
 
 /**
  * Lê o que o editor desta pessoa manda (a cada 2 s), publica mapa + seleção na presença e reserva sozinho o que
- * ela modificou (30 min, renovada enquanto continua modificado). Avisa se o modificado está reservado por outra
+ * ela modificou (30 min, renovada enquanto continua modificado, liberada 30 s depois de salvar). Avisa se o modificado está reservado por outra
  * pessoa ou se outra pessoa está com o mesmo ator selecionado.
  */
 export function useUnrealLive(roomId: string, sync: RoomSync, me: Author, dir: string | undefined, claims: Claim[], people: Presence[]) {
@@ -366,11 +366,32 @@ export function useUnrealLive(roomId: string, sync: RoomSync, me: Author, dir: s
       }
     };
 
+    // Reserva automática de algo que já está salvo há 30 s (tempo de o envio sair) é liberada sozinha. Manual fica.
+    const cleanSince = new Map<string, number>();
+    const releaseSaved = (s: UeSnap) => {
+      if (s.mu || s.more > 0) return;
+      const now = Date.now();
+      const dirty = new Set(s.dirty.map((p) => claimKey(p)?.key));
+      for (const c of claimsRef.current) {
+        if (c.uid !== me.uid || !c.note.startsWith("auto:") || dirty.has(c.key)) {
+          cleanSince.delete(c.key);
+          continue;
+        }
+        const since = cleanSince.get(c.key) ?? now;
+        cleanSince.set(c.key, since);
+        if (now - since < 30_000) continue;
+        cleanSince.set(c.key, now); // se falhar, tenta de novo daqui a 30 s
+        skipUntil.delete(c.key);
+        chain = chain.then(() => releaseAsset(roomId, c.key)).catch((e) => console.warn("liberar reserva:", c.path, e));
+      }
+    };
+
     const tick = async () => {
       const s = await readSnap(dir);
       if (!alive) return;
       if (s) {
         claimDirty(s);
+        releaseSaved(s);
         sameSelection(s);
       }
       const key = JSON.stringify(s);

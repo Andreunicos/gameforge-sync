@@ -410,7 +410,7 @@ export class AssetMirror {
   private canRename = true;
   private held: { rel: string; size: number }[] = [];
   private recent: AssetItem[] = [];
-  private logged = new Set<string>();
+  private logged = new Map<string, number>(); // última atividade de cada arquivo
   private warned = new Set<string>();
   private saveTimer: number | undefined;
   private deferred = new Map<string, Manifest>();
@@ -625,8 +625,9 @@ export class AssetMirror {
     }
     this.item(rel, "ok", r.sent ? `enviado (${mbText(r.sent)})` : "enviado (a sala já tinha os bytes)");
     if (r.conflict) this.d.toast("warn", `${r.conflict.name} também mudou ${rel}: ficou a sua versão, a mais nova (a dele continua guardada na sala).`);
-    if (!this.logged.has(rel)) {
-      this.logged.add(rel);
+    // Cada envio aparece nas atividades; no máximo um por minuto por arquivo (autosave não inunda o feed).
+    if (Date.now() - (this.logged.get(rel) ?? 0) > 60_000) {
+      this.logged.set(rel, Date.now());
       await this.d.activity(rel, !m, st.size).catch(() => {});
     }
   }
