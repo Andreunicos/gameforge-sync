@@ -10,6 +10,7 @@ import {
   openEditor,
   pickEngine,
   pickProject,
+  preparePc,
   projectDirs,
   readUproject,
   saveSettings,
@@ -270,6 +271,29 @@ export function UnrealConnectPanel({
       );
     });
 
+  const prepare = () =>
+    run(async () => {
+      if (!dir || !engine) throw new Error("Ligue a pasta da sala e escolha o Unreal primeiro.");
+      const { p, u } = await findProject();
+      if (typeof p !== "string" || !u) throw new Error("Ache o projeto primeiro (veja a linha Projeto acima).");
+      if (await editorAlive(dir)) throw new Error("Feche o Unreal antes de preparar: ele trava os arquivos que a compilação grava.");
+      if (
+        !confirm(
+          "Preparar este PC: se faltar, instala o Visual Studio com C++ (vários GB, o Windows pede permissão de administrador) e depois compila o projeto. Pode demorar bastante. Continuar?",
+        )
+      )
+        return;
+      setMsg("Preparando este PC… pode demorar vários minutos. Deixe o GameForge aberto neste painel.");
+      try {
+        setMsg(await preparePc(dir, engine.root, p));
+      } catch (e) {
+        setMsg(null);
+        // App antigo sem o comando: avisa sem desligar o resto do painel.
+        if (isOldApp(e)) throw new Error("Esta versão do app ainda não prepara o PC. Feche e abra o GameForge para atualizar.");
+        throw e;
+      }
+    });
+
   const host = () =>
     run(async () => {
       if (!dir || !engine) throw new Error("Ligue a pasta da sala e escolha o Unreal primeiro.");
@@ -403,16 +427,19 @@ export function UnrealConnectPanel({
           </button>
         </div>
       )}
-      {dir && engines !== null && !engine && (
+      {dir && engines !== null && (
         <div className="row" style={{ marginTop: 8 }}>
-          <input placeholder="Pasta do Unreal (ex.: D:\Epic Games\UE_5.8)" value={other} onChange={(e) => setOther(e.target.value)} />
+          <input placeholder="Outro Unreal? Cole a pasta (ex.: D:\Epic Games\UE_5.8)" value={other} onChange={(e) => setOther(e.target.value)} />
           <button
             disabled={busy || !other.trim()}
             onClick={() =>
               void run(async () => {
-                const e = (await loadEngines(other.trim()))?.find((x) => x.root === other.trim());
+                // "Copiar como caminho" do Windows vem entre aspas.
+                const path = other.trim().replace(/^"|"$/g, "");
+                const e = (await loadEngines(path))?.find((x) => x.root === path);
                 if (!e) throw new Error("Não achei o Unreal nessa pasta: indique a pasta que tem Engine\\Binaries\\Win64\\UnrealEditor.exe dentro.");
                 set({ root: e.root });
+                setOther("");
               })
             }
           >
@@ -553,6 +580,9 @@ export function UnrealConnectPanel({
       <div className="row" style={{ marginTop: 12, flexWrap: "wrap" }}>
         <button className="primary" disabled={busy || !dir || oldApp} onClick={() => void connect()}>
           ▶ Conectar Unreal
+        </button>
+        <button disabled={busy || !dir || oldApp} onClick={() => void prepare()} title="Instala o Visual Studio com C++ (se faltar) e compila o projeto. Use se o Unreal disser que não compilou.">
+          🛠 Preparar este PC
         </button>
         <button disabled={busy || !dir} onClick={() => void run(() => onOpen("vscode"))}>
           Só abrir o Claude

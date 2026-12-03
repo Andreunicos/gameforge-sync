@@ -257,6 +257,7 @@ export function openEditor(dir: string, s: UeSettings, displayName: string, proj
 export const startServer = (dir: string, s: UeSettings, project: string) =>
   invoke<void>("unreal_server_start", { dir, root: s.root, server: s.server, session: s.session, unicast: s.unicast.trim(), project });
 export const stopServer = (dir: string) => invoke<void>("unreal_server_stop", { dir });
+export const preparePc = (dir: string, root: string, project: string) => invoke<string>("unreal_prepare", { dir, root, project });
 
 // ── presença do editor + reserva automática ──────────────────────────────
 

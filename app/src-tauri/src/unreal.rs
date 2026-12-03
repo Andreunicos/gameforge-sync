@@ -376,9 +376,139 @@ pub(crate) fn diversion_view(app: &tauri::AppHandle, room: &Path, want: Option<&
     quiet(Command::new(&dv).arg("view")).current_dir(&content).stdin(Stdio::null()).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+// ── preparar o PC: Visual Studio com C++ + compilar o projeto ──────────────
+
+const VS_WORKLOAD: &str = "Microsoft.VisualStudio.Workload.NativeGame";
+
+/// Primeiro Visual Studio que o vswhere achar com os filtros dados.
+fn vs_path(requires: Option<&str>) -> Option<String> {
+    let pf = std::env::var_os("ProgramFiles(x86)")?;
+    let mut cmd = Command::new(PathBuf::from(pf).join(r"Microsoft Visual Studio\Installer\vswhere.exe"));
+    cmd.args(["-latest", "-utf8", "-property", "installationPath", "-products"]);
+    cmd.args(["Microsoft.VisualStudio.Product.Community", "Microsoft.VisualStudio.Product.Professional", "Microsoft.VisualStudio.Product.Enterprise"]);
+    if let Some(r) = requires {
+        cmd.args(["-requires", r]);
+    }
+    let out = quiet(&mut cmd).stdin(Stdio::null()).output().ok()?;
+    String::from_utf8_lossy(&out.stdout).lines().next().map(|l| l.trim().to_string()).filter(|l| !l.is_empty())
+}
+
+/// Instala o Visual Studio Community, ou só acrescenta a carga de jogos em C++ no que já existe. O Windows pede admin.
+fn install_vs() -> Result<(), String> {
+    let flags = format!("--add {VS_WORKLOAD} --includeRecommended --passive --norestart");
+    let code = if let Some(path) = vs_path(None) {
+        let setup = PathBuf::from(std::env::var_os("ProgramFiles(x86)").unwrap_or_default()).join(r"Microsoft Visual Studio\Installer\setup.exe");
+        // O instalador só modifica elevado: RunAs mostra o pedido de administrador.
+        let q = |s: &str| s.replace('\'', "''");
+        let script = format!(
+            "try {{ exit (Start-Process -FilePath '{}' -ArgumentList 'modify --installPath \"{}\" {flags}' -Verb RunAs -Wait -PassThru).ExitCode }} catch {{ exit 1223 }}",
+            q(&setup.to_string_lossy()),
+            q(&path)
+        );
+        quiet(Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script])).stdin(Stdio::null()).output()
+    } else {
+        quiet(Command::new("winget").args(["install", "--id", "Microsoft.VisualStudio.2022.Community", "-e", "--source", "winget"]))
+            .args(["--accept-package-agreements", "--accept-source-agreements", "--override", &format!("{flags} --wait")])
+            .stdin(Stdio::null())
+            .output()
+    }
+    .map_err(|e| format!("não consegui abrir o instalador do Visual Studio: {e}"))?
+    .status
+    .code()
+    .unwrap_or(-1);
+    match code {
+        3010 => Err("Visual Studio instalado. Reinicie o PC e clique em Preparar este PC de novo.".into()),
+        _ if vs_path(Some(VS_WORKLOAD)).is_some() => Ok(()),
+        _ => Err(format!(
+            "A instalação do Visual Studio não terminou (código {code}). Aceite o pedido de administrador e tente de novo, ou abra o Visual Studio Installer e marque \"Desenvolvimento de jogos com C++\"."
+        )),
+    }
+}
+
+/// Nome do alvo do editor (Source/<Nome>Editor.Target.cs); None = projeto sem C++.
+fn editor_target(project_dir: &Path) -> Option<String> {
+    std::fs::read_dir(project_dir.join("Source"))
+        .ok()?
+        .flatten()
+        .filter_map(|e| e.file_name().to_string_lossy().strip_suffix(".Target.cs").map(str::to_string))
+        .find(|n| n.ends_with("Editor"))
+}
+
+/// As linhas do log que dizem o motivo (sem repetir); sem nenhuma "error", as últimas.
+fn build_errors(log: &str) -> String {
+    let mut out: Vec<&str> = vec![];
+    for l in log.lines().map(str::trim) {
+        let low = l.to_lowercase();
+        if (low.contains("error ") || low.contains("error:") || low.contains("unable to") || low.contains("missing")) && !out.contains(&l) {
+            out.push(l);
+        }
+    }
+    if out.is_empty() {
+        let all: Vec<&str> = log.lines().filter(|l| !l.trim().is_empty()).collect();
+        out = all[all.len().saturating_sub(8)..].to_vec();
+    }
+    out.truncate(12);
+    out.join("\n")
+}
+
+/// Compila o editor do projeto com o Build.bat da engine; a saída toda vai para `log_path`.
+fn compile(root: &str, project: &Path, log_path: &Path) -> Result<String, String> {
+    let project_dir = project.parent().ok_or("projeto sem pasta")?;
+    let Some(target) = editor_target(project_dir) else {
+        return Ok("Este projeto não tem código C++: não há o que compilar. Pode clicar em Conectar Unreal.".into());
+    };
+    engine_exe(root, "UnrealEditor.exe")?;
+    if vs_path(Some(VS_WORKLOAD)).is_none() {
+        install_vs()?;
+    }
+    let log = std::fs::File::create(log_path).map_err(|e| e.to_string())?;
+    let status = quiet(&mut Command::new(Path::new(root).join(r"Engine\Build\BatchFiles\Build.bat")))
+        .args([target.as_str(), "Win64", "Development"])
+        .arg(format!("-Project={}", project.display()))
+        .arg("-WaitMutex")
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(log.try_clone().map_err(|e| e.to_string())?))
+        .stderr(Stdio::from(log))
+        .status()
+        .map_err(|e| e.to_string())?;
+    if status.success() {
+        return Ok("PC pronto: o projeto compilou. Pode clicar em Conectar Unreal.".into());
+    }
+    let text = String::from_utf8_lossy(&std::fs::read(log_path).unwrap_or_default()).into_owned();
+    Err(format!("A compilação falhou. Log completo em {}\n{}", log_path.display(), build_errors(&text)))
+}
+
+/// Botão "Preparar este PC": instala o que faltar do Visual Studio e compila. Pode levar muitos minutos.
+#[tauri::command]
+pub async fn unreal_prepare(app: tauri::AppHandle, dir: String, root: String, project: Option<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let room = check_room_dir(&app, &dir)?;
+        let (_, uproject) = self::project(&room, project.as_deref())?;
+        std::fs::create_dir_all(room.join(".gfs")).map_err(|e| e.to_string())?;
+        compile(&root, &uproject, &room.join(".gfs").join("ue-build.log"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn erros_da_compilacao() {
+        let log = "Building...\nC:\\a.cpp(3): error C2065: x\nC:\\a.cpp(3): error C2065: x\nfim";
+        assert_eq!(build_errors(log), "C:\\a.cpp(3): error C2065: x");
+        assert_eq!(build_errors("um\n\ndois"), "um\ndois");
+    }
+
+    /// Compila de verdade: GFS_UE_ROOT = engine, GFS_UE_PROJECT = .uproject C++ (copie antes, o build grava na pasta).
+    #[test]
+    #[ignore]
+    fn compile_real() {
+        let (root, up) = (std::env::var("GFS_UE_ROOT").unwrap(), PathBuf::from(std::env::var("GFS_UE_PROJECT").unwrap()));
+        println!("{:?}", compile(&root, &up, &up.with_extension("log")));
+    }
 
     #[test]
     fn nomes_e_enderecos() {

@@ -24,6 +24,7 @@
     "allow-unreal-server-start",
     "allow-unreal-server-stop",
     "allow-unreal-status",
+    "allow-unreal-prepare",
     "allow-vpn-addrs",
     "allow-git-content",
     "allow-close-guard",
