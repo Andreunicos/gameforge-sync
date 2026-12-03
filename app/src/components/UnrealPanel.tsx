@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
+import { assetCommands, assetView, assetsEnabled, mbText, onAssetView, setAssetsEnabled } from "../assets";
 import { claimAsset, claimKey, hhmm, releaseAsset, type Claim } from "../claims";
 import { mapName } from "../unreal";
 import type { Author, Presence, Room } from "../types";
@@ -148,6 +149,8 @@ export function UnrealPanel({
       )}
       {error && <div className="error-box">{error}</div>}
 
+      {!room.git?.repo && <ContentBox roomId={roomId} />}
+
       <GitContentBox room={room} me={me} isOwner={isOwner} readOnly={readOnly} dir={dir} project={project} />
 
       <DiversionBox room={room} meUid={me.uid} isOwner={isOwner} project={project} />
@@ -159,8 +162,8 @@ export function UnrealPanel({
           nome do projeto): o app acha o <code>.uproject</code> sozinho, não precisa mover nada.
           {project ? <> Projeto desta sala: <code>{project}/</code>.</> : ""} Todos com a mesma versão da engine.
         </li>
-        <li>Sincroniza sozinho (com merge): C++, .cs, .ini, .py, .usf/.ush, .uproject/.uplugin. Não sincroniza: Content/ (só Content/Python), Binaries, Intermediate, Saved, DerivedDataCache.</li>
-        <li>Content/ chega a cada um pelo Git desta sala (acima) ou por fora (Diversion, Perforce, zip). Mudou .h ou .Build.cs de alguém: feche o editor e recompile.</li>
+        <li>Sincroniza sozinho (com merge): C++, .cs, .ini, .py, .usf/.ush, .uproject/.uplugin. Content/ vai pela seção "Content pela sala". Não sincroniza: Binaries, Intermediate, Saved, DerivedDataCache.</li>
+        <li>Mudou .h ou .Build.cs de alguém: feche o editor e recompile.</li>
         <li>Editar o mesmo mapa ao vivo: Multi-User Editing da Epic (Beta, só rede local/VPN).</li>
       </ul>
 
@@ -168,5 +171,54 @@ export function UnrealPanel({
         <button onClick={onClose}>Fechar</button>
       </div>
     </Modal>
+  );
+}
+
+/** O Content/ pelo Firestore (assets.ts): sobe e baixa sozinho com a pasta do Claude ligada. */
+function ContentBox({ roomId }: { roomId: string }) {
+  const v = useSyncExternalStore(onAssetView, assetView);
+  const [on, setOn] = useState(() => assetsEnabled(roomId));
+  const live = v.roomId === roomId;
+  return (
+    <>
+      <h4 style={{ marginBottom: 6 }}>Content pela sala</h4>
+      <div className="small" style={{ lineHeight: 1.55 }}>
+        <label className="row">
+          <input
+            type="checkbox"
+            style={{ width: "auto" }}
+            checked={on}
+            onChange={(e) => {
+              setOn(e.target.checked);
+              setAssetsEnabled(roomId, e.target.checked);
+            }}
+          />
+          Enviar e receber o Content/ sozinho neste PC
+        </label>
+        {!live ? (
+          <p className="muted">Ligue a pasta do Claude (botão na barra da sala) para começar.</p>
+        ) : (
+          <>
+            <div className="row" style={{ flexWrap: "wrap" }}>
+              <span className="grow">
+                {v.synced} em dia · {v.missing} faltando{v.sending ? ` · enviando ${v.sending}` : ""}
+                {v.receiving ? ` · baixando ${v.receiving}` : ""}
+                {v.held ? ` · ${v.held} esperando (${mbText(v.heldBytes)})` : ""} · sala usa {mbText(v.roomBytes)} (limite grátis: 1 GB para tudo)
+              </span>
+              <button className="small" disabled={!on} onClick={() => void assetCommands.syncNow()}>
+                Sincronizar agora
+              </button>
+            </div>
+            {v.paused && <div className="error-box">{v.paused}</div>}
+            {v.recent.slice(0, 5).map((i) => (
+              <div key={i.path} className="muted ellipsis" title={i.path}>
+                {i.path.slice(i.path.lastIndexOf("/") + 1)}: {i.note ?? i.state}
+              </div>
+            ))}
+          </>
+        )}
+        <p className="muted">Até 25 MB por arquivo. Arquivo que você já tem só é atualizado com o Unreal fechado. Apagar ou renomear não passa para os outros.</p>
+      </div>
+    </>
   );
 }

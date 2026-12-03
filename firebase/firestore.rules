@@ -214,7 +214,8 @@ service cloud.firestore {
           && request.resource.data.data is bytes
           && request.resource.data.data.size() > 0
           && request.resource.data.data.size() <= 900000;
-        allow delete: if isOwner(roomId);
+        // editor apaga: versão antiga do Content/ (Unreal) sai para não encher o 1 GB
+        allow delete: if canEdit(roomId);
       }
 
       // ── reservas de assets (soft locks, salas Unreal; ver app/src/claims.ts) ──

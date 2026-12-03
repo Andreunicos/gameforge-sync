@@ -180,6 +180,8 @@ describe("quais arquivos", () => {
     for (const p of ["project/.godot/imported/a.png", ".gfs/bugs/a.jpg", "builds/godot-web/a.png", "project/export/a.png", "project/exports/a.png", "project/.hidden/a.png", "x/.a.png", "../a.png", "a.gd", "a.ogg.import", "a.svg", "node_modules/a.png"])
       expect(isAssetPath(p, "godot"), p).toBe(false);
     for (const k of ["html5", "unreal", "roblox", undefined] as const) expect(isAssetPath("project/a.ogg", k)).toBe(false);
+    for (const p of ["Content/TinyGlub/Maps/L_Aquario.umap", "Jogo/Content/M.uasset"]) expect(isAssetPath(p, "unreal"), p).toBe(true);
+    for (const p of ["Content/Python/x.uasset", "Source/a.uasset", "Content/.git/a.uasset", "Saved/a.umap", "Content/a.py"]) expect(isAssetPath(p, "unreal"), p).toBe(false);
   });
   it(".import entra como texto só na sala Godot", () => {
     expect(isCodePath("project/sfx/pulo.ogg.import", "godot")).toBe(true);

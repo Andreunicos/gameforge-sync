@@ -20,8 +20,8 @@ import type { Author, RemoteFile, Room } from "../types";
 import type { RoomSync } from "./roomSync";
 import { fileDocId } from "./session";
 import { hasConflictMarkers, merge3 } from "./merge";
-import { CONSOLE_RULE, GODOT_ASSETS_RULE, MODELOS_RULE, OLD_UE_PRESENCE, UNREAL_MCP_RULE, mergeClaudeSettings, roomTemplates, textHash, ueProjectRule, ueScripts } from "./templates";
-import { roomProject } from "../unreal";
+import { CONSOLE_RULE, GODOT_ASSETS_RULE, MODELOS_RULE, UNREAL_CONTENT_RULE, OLD_UE_PRESENCE, UNREAL_MCP_RULE, mergeClaudeSettings, roomTemplates, textHash, ueProjectRule, ueScripts } from "./templates";
+import { editorAlive, projectDirs, roomProject } from "../unreal";
 import { GODOT_IGNORE_PATH, IGNORE_PATH, UNREAL_IGNORE_PATH, hasSecretContent, isCodePath } from "./fileKinds";
 import { conflictHint, godotProjectDirs } from "../godot";
 import { AssetMirror, isAssetPath, mbText } from "../assets";
@@ -132,7 +132,8 @@ export class FolderMirror {
       }
       this.unwatch = unwatch;
       this.offClose = onAppClose(() => this.flush());
-      if (this.room.kind === "godot") await this.startAssets();
+      // Unreal com repositório Git para o Content/: quem cuida dele é o Git.
+      if (this.room.kind === "godot" || (this.room.kind === "unreal" && !this.room.git?.repo)) await this.startAssets();
       this.sync.setClaude(true);
       this.status("pasta pronta");
       return this.dir;
@@ -171,13 +172,14 @@ export class FolderMirror {
       kind: this.room.kind,
       me: this.author,
       canEdit: this.canEdit,
-      projects: () => godotProjectDirs(this.sync.remoteFiles().map((f) => f.path)),
+      projects: () => (this.room.kind === "unreal" ? projectDirs : godotProjectDirs)(this.sync.remoteFiles().map((f) => f.path)),
+      locked: this.room.kind === "unreal" ? () => editorAlive(this.dir) : undefined,
       toast: (kind, text) => this.sync.onToast({ kind, text }),
       activity: (path, created, size) =>
         logActivity(this.room.id, this.author, { kind: created ? "create" : "edit", file: path, summary: `${created ? "subiu" : "atualizou"} ${path} (${mbText(size)})` }),
     });
     this.assets = m;
-    await m.start().catch((e) => console.warn("sons e imagens:", e));
+    await m.start().catch((e) => console.warn("binários:", e));
     if (this.stopped) await m.stop();
   }
 
@@ -388,6 +390,9 @@ export class FolderMirror {
       if (this.room.kind === "unreal" && remote.get("CLAUDE.md") && !remote.get("CLAUDE.md")!.content.includes("unreal-mcp")) {
         await this.sync.appendToFile("CLAUDE.md", "\n" + UNREAL_MCP_RULE, "", "unreal-mcp").catch((e) => console.warn("regra do MCP:", e));
       }
+      if (this.room.kind === "unreal" && remote.get("CLAUDE.md") && !remote.get("CLAUDE.md")!.content.includes("## Content pela sala")) {
+        await this.sync.appendToFile("CLAUDE.md", "\n" + UNREAL_CONTENT_RULE, "", "## Content pela sala").catch((e) => console.warn("regra do Content:", e));
+      }
       // Salas Godot antigas: o CLAUDE.md delas ainda diz que sons/imagens não sincronizam.
       if (this.room.kind === "godot" && remote.get("CLAUDE.md") && !remote.get("CLAUDE.md")!.content.includes("## Sons, imagens, fontes e modelos")) {
         await this.sync.appendToFile("CLAUDE.md", "\n" + GODOT_ASSETS_RULE, "", "## Sons, imagens, fontes e modelos").catch((e) => console.warn("regra dos sons:", e));
@@ -434,11 +439,13 @@ export class FolderMirror {
   private onDiskEvent(paths: string[]) {
     for (const full of paths) {
       const rel = full.slice(this.dir.length + 1).split("\\").join("/");
-      if (!rel || this.ignored(rel)) continue;
+      if (!rel) continue;
+      // Antes do ignored(): o filtro de texto da sala Unreal tira o Content/ inteiro.
       if (this.assets && isAssetPath(rel, this.room.kind)) {
         this.assets.onDisk(rel);
         continue;
       }
+      if (this.ignored(rel)) continue;
       if (!isCodePath(rel, this.room.kind)) continue;
       window.clearTimeout(this.timers.get(rel));
       this.timers.set(

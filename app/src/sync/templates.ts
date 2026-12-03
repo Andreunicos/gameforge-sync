@@ -294,6 +294,14 @@ export const GODOT_RULES = `## Godot pela linha de comando
 - Nunca edite .godot/, arquivos .import nem builds/ (gerados pela Godot e pelo app).
 `;
 
+/** Content/ da sala Unreal pelo app (assets.ts): salas novas e antigas ganham no fim do CLAUDE.md. */
+export const UNREAL_CONTENT_RULE = `## Content pela sala (vale mais que qualquer "não sincroniza" acima)
+- Com o app aberto, o que você SALVA em Content/ (.uasset, .umap e fontes de arte, até 25 MB por arquivo) vai sozinho para os outros PCs. Arquivo novo chega com o Unreal deles aberto; atualização de arquivo que eles já têm espera o Unreal fechar.
+- Apagar, renomear e mover NÃO propagam (o nome antigo continua nos outros). Evite fazer em lote.
+- Binário não tem merge: se dois salvam o mesmo asset, fica o mais novo. Continue lendo .gfs/ASSETS.md antes de mexer.
+- Espaço grátis é curto (1 GB no total): não gere arquivos grandes sem a sua pessoa pedir.
+`;
+
 /** Sons/imagens pelo app (assets.ts). Salas Godot antigas ganham esta seção no fim do CLAUDE.md (pasta do Claude). */
 export const GODOT_ASSETS_RULE = `## Sons, imagens, fontes e modelos (vale mais que qualquer "não sincroniza" acima)
 - Com o app aberto, .ogg .wav .mp3 .png .jpg .webp .ttf .otf .glb .gltf que você colocar dentro da pasta do projeto Godot sobem sozinhos para os outros PCs (até 25 MB por arquivo; prefira .ogg para som e música). O .import ao lado (som.ogg.import) vai junto como texto: não edite.

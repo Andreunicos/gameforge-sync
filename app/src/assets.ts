@@ -1,4 +1,4 @@
-// Sons, imagens, fontes e modelos da sala Godot pelo Firestore (plano A da nota 27 do Cofre-GameForge).
+// Binários pelo Firestore: sons, imagens, fontes e modelos da sala Godot e o Content/ da sala Unreal.
 //
 // rooms/{id}/assets/{sha256(caminho em minúsculas)} = manifesto {path, sha256, size, parts, uid, name, ts}
 // rooms/{id}/abin/{sha256}~{i}                         = pedaços imutáveis (tipo Bytes do Firestore, até 900.000 bytes)
@@ -11,6 +11,7 @@
 import {
   Bytes,
   collection,
+  deleteDoc,
   doc,
   documentId,
   getCountFromServer,
@@ -31,6 +32,8 @@ import type { Author, RoomKind } from "./types";
 
 /** Extensões binárias que sincronizam (só na sala Godot). Texto (svg, gltf não, .import...) vai pelo `files`. */
 export const ASSET_EXT = new Set("ogg wav mp3 png jpg jpeg webp ttf otf glb gltf".split(" "));
+/** Sala Unreal: tudo isto dentro de Content/ (Content/Python é texto e vai pelo `files`). */
+const UNREAL_EXT = new Set([..."uasset umap ubulk uexp uptnl fbx obj exr tga hdr bmp psd mp4 svg csv json txt".split(" "), ...ASSET_EXT]);
 /** Tamanho de cada pedaço (folga para o limite de 1 MiB por documento). Igual à regra de `assets` em firestore.rules. */
 export const PART_BYTES = 900_000;
 export const MAX_ASSET_BYTES = 25_000_000;
@@ -65,13 +68,15 @@ export interface LocalEntry {
 /** Caminho relativo seguro (manifesto vem de outra pessoa: nunca escrever fora da pasta da sala). */
 export const safeRel = (rel: string) => !!rel && rel.length <= 300 && !/^\/|[\\:]/.test(rel) && !/(^|\/)\.\.(\/|$)/.test(rel);
 
-/** Arquivo binário de jogo que sincroniza? Só sala Godot; fora .godot/, .gfs/, builds/, export(s)/ e pastas ocultas. */
+/** Arquivo que sincroniza por aqui? Godot: fora .godot/, builds/, export(s)/; Unreal: só Content/. Nunca pasta oculta. */
 export function isAssetPath(rel: string, kind: RoomKind | undefined): boolean {
-  if (kind !== "godot" || !safeRel(rel)) return false;
-  if (IGNORE_PATH.test(rel) || GODOT_IGNORE_PATH.test(rel) || /(^|\/)\./.test(rel) || SECRET_PATH.test(rel)) return false;
+  if ((kind !== "godot" && kind !== "unreal") || !safeRel(rel)) return false;
+  if (/(^|\/)\./.test(rel) || SECRET_PATH.test(rel)) return false;
+  if (kind === "godot" && (IGNORE_PATH.test(rel) || GODOT_IGNORE_PATH.test(rel))) return false;
+  if (kind === "unreal" && !/(^|\/)Content\/(?!Python\/)/i.test(rel)) return false;
   const base = rel.slice(rel.lastIndexOf("/") + 1).toLowerCase();
   const dot = base.lastIndexOf(".");
-  return dot > 0 && ASSET_EXT.has(base.slice(dot + 1));
+  return dot > 0 && (kind === "unreal" ? UNREAL_EXT : ASSET_EXT).has(base.slice(dot + 1));
 }
 
 export const partsFor = (size: number) => Math.ceil(size / PART_BYTES);
@@ -243,6 +248,7 @@ export async function uploadAsset(roomId: string, me: Author, path: string, byte
   const ref = doc(db, "rooms", roomId, "assets", await assetDocId(path));
   let conflict: Manifest | undefined;
   let wrote = false;
+  let replaced: Manifest | undefined;
   await runTransaction(db, async (tx) => {
     conflict = undefined;
     wrote = false;
@@ -250,11 +256,17 @@ export async function uploadAsset(roomId: string, me: Author, path: string, byte
     const prev = s.exists() ? toManifest(s.data()) : null;
     if (prev?.sha256 === sha) return;
     if (prev && prev.sha256 !== baseSha) conflict = prev;
+    replaced = prev ?? undefined;
     tx.set(ref, { path, sha256: sha, size: bytes.length, parts: parts.length, uid: me.uid, name: me.name.slice(0, 80), ts: serverTimestamp() });
     wrote = true;
   });
   if (wrote) writes++;
-  return { sha, sent, writes, conflict };
+  return { sha, sent, writes, conflict, replaced };
+}
+
+/** Apaga os pedaços de uma versão que nenhum arquivo usa mais (o 1 GB grátis não enche de versão velha). */
+export async function deleteBins(roomId: string, m: Manifest) {
+  for (let i = 0; i < m.parts; i++) await deleteDoc(doc(binCol(roomId), binId(m.sha256, i)));
 }
 
 /** Baixa e junta os pedaços; confere tamanho e sha256 (diferente = HashMismatch, nada é gravado). */
@@ -375,6 +387,8 @@ export interface AssetMirrorDeps {
   /** Pastas dos projetos Godot da sala ("" = raiz): só o que está dentro delas sincroniza. */
   projects: () => string[];
   toast: (kind: "info" | "warn" | "error", text: string) => void;
+  /** Editor aberto neste PC (Unreal): arquivo que já existe aqui não é trocado por baixo dele. */
+  locked?: () => Promise<boolean>;
   activity: (path: string, created: boolean, size: number) => Promise<void>;
 }
 
@@ -399,10 +413,15 @@ export class AssetMirror {
   private logged = new Set<string>();
   private warned = new Set<string>();
   private saveTimer: number | undefined;
+  private deferred = new Map<string, Manifest>();
+  private retry: number | undefined;
+  private day = "";
+  private readonly label: string;
 
   constructor(private d: AssetMirrorDeps) {
     this.roomId = d.roomId;
     this.on = assetsEnabled(d.roomId);
+    this.label = d.kind === "unreal" ? "Content" : "Sons e imagens";
   }
 
   async start() {
@@ -414,12 +433,30 @@ export class AssetMirror {
       /* primeiro uso */
     }
     if (this.on) this.subscribe();
+    this.day = quotaDay(Date.now());
+    this.retry = window.setInterval(() => void this.tick().catch((e) => this.fail(e)), 10_000);
     this.refresh();
+  }
+
+  /** A cada 10 s: virou o dia da cota (05:00) = retoma sozinho; o Unreal fechou = aplica o que esperava. */
+  private async tick() {
+    if (this.on && this.day !== quotaDay(Date.now())) {
+      this.day = quotaDay(Date.now());
+      await this.syncNow();
+    }
+    if (!this.deferred.size || (await this.d.locked!())) return;
+    this.warned.delete("locked");
+    for (const key of this.deferred.keys()) {
+      const m = this.remote.get(key);
+      if (m) this.enqueue(m.path, () => this.applyRemote(m));
+    }
+    this.deferred.clear();
   }
 
   async stop() {
     this.stopped = true;
     this.off?.();
+    window.clearInterval(this.retry);
     this.timers.forEach((t) => window.clearTimeout(t));
     await Promise.all(this.queue.values()).catch(() => {});
     await this.save();
@@ -504,7 +541,7 @@ export class AssetMirror {
       this.held = only.map((f) => ({ rel: f.rel, size: f.size }));
       this.d.toast(
         "info",
-        `${only.length} sons/imagens (${mbText(bytes)}) existem só neste PC e esperam você: 🎮 Godot → Sons e imagens → Sincronizar agora.`,
+        `${only.length} arquivos (${mbText(bytes)}) existem só neste PC e esperam você: ${this.d.kind === "unreal" ? "🔒 Unreal → Content" : "🎮 Godot → Sons e imagens"} → Sincronizar agora.`,
       );
     } else for (const f of only) this.enqueue(f.rel, () => this.localChanged(f.rel));
     this.refresh();
@@ -561,8 +598,8 @@ export class AssetMirror {
     const e = this.local[rel];
     if (!force && sameStat(e, st.size, st.mtime)) return;
     if (st.size > MAX_ASSET_BYTES) {
-      this.item(rel, "grande", `${mbText(st.size)}: o limite é 25 MB (exporte em .ogg)`);
-      this.warnOnce(`big:${rel}`, "warn", `${rel} tem ${mbText(st.size)} e não sobe (limite 25 MB por arquivo). Música longa: exporte em .ogg.`);
+      this.item(rel, "grande", `${mbText(st.size)}: o limite é 25 MB`);
+      this.warnOnce(`big:${rel}`, "warn", `${rel} tem ${mbText(st.size)} e não sobe (limite 25 MB por arquivo). Passe esse por fora.`);
       return;
     }
     const bytes = await this.read(rel);
@@ -574,13 +611,18 @@ export class AssetMirror {
     if (this.paused) return this.item(rel, "cota", this.paused);
     if (!canSpend("up", bytes.length)) {
       this.item(rel, "cota", "cota de envio de hoje acabou");
-      this.warnOnce("quota-up", "warn", `Sons e imagens: este PC já enviou ${mbText(quotaUsed("up"))} hoje (limite ${mbText(DAY_LIMIT.up)}). O resto sobe depois das 05:00.`);
+      this.warnOnce("quota-up", "warn", `${this.label}: este PC já enviou ${mbText(quotaUsed("up"))} hoje (limite ${mbText(DAY_LIMIT.up)}). O resto sobe depois das 05:00.`);
       return;
     }
     const r = await this.slot(rel, "enviando", () => withRetry(() => uploadAsset(this.roomId, this.d.me, rel, bytes, e?.sha)));
     addQuota("up", r.sent);
     countWrite(r.writes);
     this.setLocal(rel, { sha, size: st.size, mtime: st.mtime });
+    // Só na Unreal (versões grandes e frequentes). Em conflito a versão da outra pessoa fica guardada.
+    const old = r.replaced;
+    if (this.d.kind === "unreal" && old && !r.conflict && old.sha256 !== sha && ![...this.remote.values()].some((x) => x.sha256 === old.sha256 && x.path !== rel)) {
+      await deleteBins(this.roomId, old).catch((x) => console.warn("versão antiga:", x));
+    }
     this.item(rel, "ok", r.sent ? `enviado (${mbText(r.sent)})` : "enviado (a sala já tinha os bytes)");
     if (r.conflict) this.d.toast("warn", `${r.conflict.name} também mudou ${rel}: ficou a sua versão, a mais nova (a dele continua guardada na sala).`);
     if (!this.logged.has(rel)) {
@@ -608,10 +650,16 @@ export class AssetMirror {
     }
     if (act === "anotar") return this.setLocal(rel, { sha: m.sha256, size: st!.size, mtime: st!.mtime });
     if (act === "subir") return this.localChanged(rel, true);
+    if (st && (await this.d.locked?.())) {
+      this.deferred.set(rel.toLowerCase(), m);
+      this.item(rel, "erro", "espera o Unreal fechar para atualizar");
+      this.warnOnce("locked", "info", `${m.name} atualizou ${rel}: feche o Unreal para receber.`);
+      return;
+    }
     if (this.paused) return this.item(rel, "cota", this.paused);
     if (!canSpend("down", m.size)) {
       this.item(rel, "cota", "cota de download de hoje acabou");
-      this.warnOnce("quota-down", "warn", `Sons e imagens: este PC já baixou ${mbText(quotaUsed("down"))} hoje (limite ${mbText(DAY_LIMIT.down)}). O resto baixa depois das 05:00.`);
+      this.warnOnce("quota-down", "warn", `${this.label}: este PC já baixou ${mbText(quotaUsed("down"))} hoje (limite ${mbText(DAY_LIMIT.down)}). O resto baixa depois das 05:00.`);
       return;
     }
     const bytes = await this.slot(rel, "baixando", () => withRetry(() => downloadAsset(this.roomId, m)));
@@ -655,8 +703,8 @@ export class AssetMirror {
     } catch (e) {
       if (!notAllowed(e)) throw e;
       this.canRead = false; // app antigo (sem fs:allow-read-file): só baixa
-      this.item(rel, "erro", "atualize o app para enviar sons");
-      this.warnOnce("old-app", "warn", "Este app ainda não ENVIA sons e imagens (só baixa). Feche e abra o GameForge para atualizar.");
+      this.item(rel, "erro", "atualize o app para enviar");
+      this.warnOnce("old-app", "warn", "Este app ainda não ENVIA arquivos (só baixa). Feche e abra o GameForge para atualizar.");
       this.refresh();
       return null;
     }
@@ -724,14 +772,14 @@ export class AssetMirror {
   private fail(e: unknown, rel?: string) {
     console.warn("sons e imagens:", rel ?? "", e);
     if (!rel && code(e).includes("permission-denied")) {
-      this.warnOnce("perm", "error", "Sons e imagens: o Firebase recusou (as regras novas de assets/abin ainda não foram publicadas pelo dono, ou você é espectador).");
+      this.warnOnce("perm", "error", `${this.label}: o Firebase recusou (as regras novas de assets/abin ainda não foram publicadas pelo dono, ou você é espectador).`);
     } else if (isQuotaError(e)) {
       this.paused = "A cota do Firebase de hoje acabou: sons e imagens param até 05:00 (o código continua tentando).";
       this.warnOnce("quota-fb", "error", this.paused);
     } else if (rel) {
       this.item(rel, "erro", e instanceof Error ? e.message : String(e));
     } else {
-      this.warnOnce(`err:${String(e)}`, "error", `Sons e imagens: ${e instanceof Error ? e.message : String(e)}`);
+      this.warnOnce(`err:${String(e)}`, "error", `${this.label}: ${e instanceof Error ? e.message : String(e)}`);
     }
     this.refresh();
   }

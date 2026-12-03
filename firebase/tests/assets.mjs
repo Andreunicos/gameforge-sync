@@ -53,8 +53,7 @@ await t("abin: data em string (base64)", setDoc(bref(E1, `${SHA}~1`), { i: 1, da
 await t("abin: campo extra", setDoc(bref(E1, `${SHA}~1`), { ...bin(10, 1), path: "x" }), false);
 await t("abin: espectador cria", setDoc(bref(V, `${SHA}~1`), bin(10, 1)), false);
 await t("abin: espectador lê", getDoc(bref(V, id0)), true);
-await t("abin: editor apaga", deleteDoc(bref(E1, id0)), false);
-await t("abin: dono apaga", deleteDoc(bref(O, id0)), true);
+await t("abin: editor apaga (versão antiga)", deleteDoc(bref(E1, id0)), true);
 
 // o assets.ts do app contra as regras
 globalThis.__dbs = dbs;
