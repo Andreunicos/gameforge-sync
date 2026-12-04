@@ -307,6 +307,12 @@ export const UNREAL_SAVE_RULE = `## Salve a cada passo (a sala é em tempo real)
 - Salve só o que você mesmo mudou. Se já havia mudança não salva da sua pessoa no mesmo asset, pergunte antes.
 `;
 
+export const STEAM_RULE = `## Multiplayer pela Steam (método base do GameForge)
+- Para multiplayer, use window.GFSteam (lobby + rede pelo relay da Steam). Liga com um steam.json {"appId": 480} na raiz; só existe no .exe do Windows gerado pelo BUILD (no preview e no navegador é undefined: o jogo tem que checar).
+- await GFSteam.start() -> {me}; createLobby(5) / joinLobby(id) -> {id, host, members}; send(peer, Uint8Array, {reliable, channel 0-3}); on("message"|"join"|"leave"|"fail"|"invite", e => {e.id, e.channel, e.data}).
+- IDs são texto. O convidado entra digitando o lobby.id (precisam ser amigos na Steam). Confiável até 512 KB; não confiável até ~1200 bytes. Não dependa do overlay.
+`;
+
 /** Sons/imagens pelo app (assets.ts). Salas Godot antigas ganham esta seção no fim do CLAUDE.md (pasta do Claude). */
 export const GODOT_ASSETS_RULE = `## Sons, imagens, fontes e modelos (vale mais que qualquer "não sincroniza" acima)
 - Com o app aberto, .ogg .wav .mp3 .png .jpg .webp .ttf .otf .glb .gltf que você colocar dentro da pasta do projeto Godot sobem sozinhos para os outros PCs (até 25 MB por arquivo; prefira .ogg para som e música). O .import ao lado (som.ogg.import) vai junto como texto: não edite.

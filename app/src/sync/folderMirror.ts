@@ -20,7 +20,7 @@ import type { Author, RemoteFile, Room } from "../types";
 import type { RoomSync } from "./roomSync";
 import { fileDocId } from "./session";
 import { hasConflictMarkers, merge3 } from "./merge";
-import { CONSOLE_RULE, GODOT_ASSETS_RULE, MODELOS_RULE, UNREAL_CONTENT_RULE, OLD_UE_PRESENCE, UNREAL_MCP_RULE, UNREAL_SAVE_RULE, mergeClaudeSettings, roomTemplates, textHash, ueProjectRule, ueScripts } from "./templates";
+import { CONSOLE_RULE, GODOT_ASSETS_RULE, MODELOS_RULE, UNREAL_CONTENT_RULE, OLD_UE_PRESENCE, UNREAL_MCP_RULE, STEAM_RULE, UNREAL_SAVE_RULE, mergeClaudeSettings, roomTemplates, textHash, ueProjectRule, ueScripts } from "./templates";
 import { editorAlive, projectDirs, roomProject } from "../unreal";
 import { GODOT_IGNORE_PATH, IGNORE_PATH, UNREAL_IGNORE_PATH, hasSecretContent, isCodePath } from "./fileKinds";
 import { conflictHint, godotProjectDirs } from "../godot";
@@ -395,6 +395,9 @@ export class FolderMirror {
       }
       if (this.room.kind === "unreal" && remote.get("CLAUDE.md") && !remote.get("CLAUDE.md")!.content.includes("## Salve a cada passo")) {
         await this.sync.appendToFile("CLAUDE.md", "\n" + UNREAL_SAVE_RULE, "", "## Salve a cada passo").catch((e) => console.warn("regra de salvar:", e));
+      }
+      if ((this.room.kind ?? "html5") === "html5" && remote.get("CLAUDE.md") && !remote.get("CLAUDE.md")!.content.includes("GFSteam")) {
+        await this.sync.appendToFile("CLAUDE.md", "\n" + STEAM_RULE, "", "GFSteam").catch((e) => console.warn("regra da Steam:", e));
       }
       // Salas Godot antigas: o CLAUDE.md delas ainda diz que sons/imagens não sincronizam.
       if (this.room.kind === "godot" && remote.get("CLAUDE.md") && !remote.get("CLAUDE.md")!.content.includes("## Sons, imagens, fontes e modelos")) {
