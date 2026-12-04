@@ -397,7 +397,7 @@ export class FolderMirror {
         await this.sync.appendToFile("CLAUDE.md", "\n" + UNREAL_SAVE_RULE, "", "## Salve a cada passo").catch((e) => console.warn("regra de salvar:", e));
       }
       if ((this.room.kind ?? "html5") === "html5" && remote.get("CLAUDE.md") && !remote.get("CLAUDE.md")!.content.includes("GFSteam")) {
-        await this.sync.appendToFile("CLAUDE.md", "\n" + STEAM_RULE, "", "GFSteam").catch((e) => console.warn("regra da Steam:", e));
+        await this.sync.appendToFile("CLAUDE.md", "\n" + STEAM_RULE, "", "GFSteam.invite").catch((e) => console.warn("regra da Steam:", e));
       }
       // Salas Godot antigas: o CLAUDE.md delas ainda diz que sons/imagens não sincronizam.
       if (this.room.kind === "godot" && remote.get("CLAUDE.md") && !remote.get("CLAUDE.md")!.content.includes("## Sons, imagens, fontes e modelos")) {

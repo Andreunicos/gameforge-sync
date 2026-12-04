@@ -307,10 +307,10 @@ export const UNREAL_SAVE_RULE = `## Salve a cada passo (a sala é em tempo real)
 - Salve só o que você mesmo mudou. Se já havia mudança não salva da sua pessoa no mesmo asset, pergunte antes.
 `;
 
-export const STEAM_RULE = `## Multiplayer pela Steam (método base do GameForge)
+export const STEAM_RULE = `## Multiplayer pela Steam (método base do GameForge; se houver outra seção igual acima, vale esta)
 - Para multiplayer, use window.GFSteam (lobby + rede pelo relay da Steam). Liga com um steam.json {"appId": 480} na raiz; só existe no .exe do Windows gerado pelo BUILD (no preview e no navegador é undefined: o jogo tem que checar).
 - await GFSteam.start() -> {me}; createLobby(5) / joinLobby(id) -> {id, host, members}; send(peer, Uint8Array, {reliable, channel 0-3}); on("message"|"join"|"leave"|"fail"|"invite", e => {e.id, e.channel, e.data}).
-- IDs são texto. O convidado entra digitando o lobby.id (precisam ser amigos na Steam). Confiável até 512 KB; não confiável até ~1200 bytes. Não dependa do overlay.
+- IDs são texto. Convide por dentro do jogo: friends() -> [{id,name,online,playing}] e invite(id) (precisa estar num lobby); quem aceita com o jogo aberto recebe o evento invite (chame joinLobby(e.id)); se abriu pelo convite, start() traz {invited}. Digitar o lobby.id também funciona (precisam ser amigos na Steam). Confiável até 512 KB; não confiável até ~1200 bytes. Não dependa do overlay.
 `;
 
 /** Sons/imagens pelo app (assets.ts). Salas Godot antigas ganham esta seção no fim do CLAUDE.md (pasta do Claude). */
