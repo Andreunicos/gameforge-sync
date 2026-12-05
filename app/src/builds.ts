@@ -24,6 +24,7 @@ import {
 import { db } from "./firebase";
 import type { OptOptions, OptResult } from "./optimize";
 import { optimizeInWorker, type OptRun } from "./optimizeRun";
+import { pcPlan } from "./pcbuild";
 import { buildPreview, findEntry } from "./preview";
 import { roomSlug } from "./sync/folderMirror";
 import { countWrite } from "./usage";
@@ -32,17 +33,18 @@ import type { Author, RemoteFile, Room } from "./types";
 const REPO = "Andreunicos/gameforge-builds";
 const API = `https://api.github.com/repos/${REPO}`;
 
-export type Target = "web" | "android-apk" | "android-aab" | "windows" | "linux";
+export type Target = "web" | "windows-pc" | "android-apk" | "android-aab" | "windows" | "linux";
 
 export const TARGETS: { id: Target; label: string; hint: string; minutes: string }[] = [
   { id: "web", label: "Web (.html)", hint: "Um arquivo só que abre no navegador + pasta para hospedar", minutes: "na hora" },
+  { id: "windows-pc", label: "Windows no seu PC", hint: "Portátil (.exe + pasta do jogo), montado aqui, sem a nuvem", minutes: "segundos" },
   { id: "android-apk", label: "Android (.apk)", hint: "Instala direto no celular", minutes: "~8 min" },
   { id: "android-aab", label: "Android (.aab)", hint: "Para enviar à Play Store", minutes: "~8 min" },
   { id: "windows", label: "Windows (.exe)", hint: "Instalador + versão portátil", minutes: "~6 min" },
   { id: "linux", label: "Linux", hint: ".AppImage + .deb", minutes: "~6 min" },
 ];
 
-const JOB_OF: Record<Exclude<Target, "web">, string> = {
+const JOB_OF: Record<Exclude<Target, "web" | "windows-pc">, string> = {
   "android-apk": "android",
   "android-aab": "android",
   windows: "windows",
@@ -66,7 +68,7 @@ export type JobState = "fila" | "compilando" | "pronto" | "erro" | "pulado";
 export interface BuildState {
   phase: "idle" | "otimizando" | "enviando" | "compilando" | "baixando" | "pronto" | "erro";
   targets: Target[];
-  jobs: Partial<Record<"web" | "android" | "windows" | "linux", JobState>>;
+  jobs: Partial<Record<"web" | "pc" | "android" | "windows" | "linux", JobState>>;
   startedAt: number;
   dir?: string;
   files: { name: string; size: number }[];
@@ -212,9 +214,10 @@ export async function runBuild(p0: BuildParams) {
   lastParams.set(roomId, p0);
   let p = p0;
   const slug = roomSlug(p.room.name);
-  const cloud = p.targets.filter((t): t is Exclude<Target, "web"> => t !== "web");
+  const cloud = p.targets.filter((t): t is Exclude<Target, "web" | "windows-pc"> => t !== "web" && t !== "windows-pc");
   const jobs: BuildState["jobs"] = {};
   if (p.targets.includes("web")) jobs.web = "compilando";
+  if (p.targets.includes("windows-pc")) jobs.pc = "fila";
   for (const t of cloud) jobs[JOB_OF[t] as "android" | "windows" | "linux"] = "fila";
   set(roomId, {
     phase: p.optimize ? "otimizando" : "enviando",
@@ -267,8 +270,28 @@ export async function runBuild(p0: BuildParams) {
       }
       set(roomId, { jobs: { ...buildState(roomId).jobs, web: "pronto" }, dir, files: [...files] });
     }
+    // 1b) Windows no PC: casca pronta da fábrica + os arquivos do jogo, sem compilar.
+    if (p.targets.includes("windows-pc")) {
+      if (!isTauri()) throw new Error("O build do Windows só pelo app instalado no PC.");
+      set(roomId, { jobs: { ...buildState(roomId).jobs, pc: "compilando" } });
+      const plan = pcPlan(p.files, { name: p.room.name, slug, appId: appIdFor(p.room), version: p.version, entry: p.entry ?? "index.html" });
+      const token = await buildToken();
+      const shell = await gh<{ assets: { name: string; url: string; size: number }[] }>(token, "/releases/tags/shell-windows");
+      const roomDir = await invoke<string>("room_dir", { slug, roomId });
+      dir = await join(roomDir, "builds", `${stamp(p.version)}-windows`);
+      for (const [asset, name] of plan.downloads) {
+        const a = shell.assets.find((x) => x.name === asset);
+        if (!a) throw new Error(`A fábrica ainda não tem ${asset}. Espere alguns minutos e tente de novo.`);
+        await invoke("download_asset", { url: a.url, token, dir, name });
+        files.push({ name, size: a.size });
+      }
+      for (const w of plan.writes) await invoke("write_build_file", { dir, ...w });
+      files.push({ name: "game/ + game.json (vão junto com o .exe)", size: 0 });
+      set(roomId, { jobs: { ...buildState(roomId).jobs, pc: "pronto" }, dir, files: [...files] });
+    }
     if (!cloud.length) {
-      set(roomId, { phase: "pronto" });
+      set(roomId, { phase: "pronto", dir });
+      if (dir && p.targets.includes("windows-pc")) void invoke("reveal_build", { dir }).catch(() => {});
       return;
     }
     if (!isTauri()) throw new Error("Android, Windows e Linux só pelo app instalado no PC.");

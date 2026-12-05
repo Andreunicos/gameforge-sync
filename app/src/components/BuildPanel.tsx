@@ -29,7 +29,7 @@ const JOB_LABEL: Record<JobState, string> = {
   pulado: "— pulado",
 };
 
-const PLAT_LABEL = { web: "Web", android: "Android", windows: "Windows", linux: "Linux" } as const;
+const PLAT_LABEL = { web: "Web", pc: "Windows no PC", android: "Android", windows: "Windows", linux: "Linux" } as const;
 
 function size(n: number) {
   if (!n) return "";
@@ -165,7 +165,7 @@ export function BuildPanel({
                 </span>
               </label>
             </div>
-            {!desktop && <p className="small muted">No navegador só dá para gerar o Web. Android, Windows e Linux pelo app do PC.</p>}
+            {!desktop && <p className="small muted">No navegador só dá para gerar o Web. O resto pelo app do PC.</p>}
             <button className="primary build-go" disabled={!targets.size} onClick={start}>
               🔨 BUILD
             </button>
@@ -177,7 +177,7 @@ export function BuildPanel({
             <div className="row">
               <b className="grow">
                 {st.phase === "otimizando" && "Otimizando o jogo…"}
-                {st.phase === "enviando" && "Enviando o jogo para a fábrica…"}
+                {st.phase === "enviando" && (st.targets.some((t) => t !== "web" && t !== "windows-pc") ? "Enviando o jogo para a fábrica…" : "Gerando no seu PC…")}
                 {st.phase === "compilando" && "Compilando na nuvem…"}
                 {st.phase === "baixando" && "Baixando os arquivos…"}
                 {st.phase === "pronto" && "✅ Build pronto!"}
