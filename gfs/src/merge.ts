@@ -1,5 +1,5 @@
 // Cópia de app/src/sync/merge.ts — app e gfs precisam juntar mudanças do mesmo jeito.
-import { diff3Merge } from "node-diff3";
+import { diff3Merge } from "./diff3";
 
 export interface Merge3Result {
   text: string;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { CONSOLE_MAX, buildPreview, consoleMd, findEntry, type ConsoleError } from "../preview";
 import type { RoomSync } from "../sync/roomSync";
 import type { Room } from "../types";
@@ -31,7 +31,8 @@ interface LogLine {
 const RELOAD_DEBOUNCE_MS = 1500;
 
 /** `onConsole`: texto do .gfs/CONSOLE.md (erros desde o último recarregamento), só quando ele muda. */
-export function PreviewPane({ sync, room, onConsole }: { sync: RoomSync; room: Room; onConsole?: (md: string) => void }) {
+// memo: a sala re-renderiza a cada mudança de presença; o preview só quando as props (sala, onConsole) mudam.
+export const PreviewPane = memo(function PreviewPane({ sync, room, onConsole }: { sync: RoomSync; room: Room; onConsole?: (md: string) => void }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [auto, setAuto] = useState(true);
   const [device, setDevice] = useState<Device>("free");
@@ -93,12 +94,13 @@ export function PreviewPane({ sync, room, onConsole }: { sync: RoomSync; room: R
           top: (stage.h - PC_H * pcScale) / 2,
         } as const)
       : undefined;
-  const st = useSyncExternalStore(
+  // Só a lista de arquivos: presença/cursores e "editando…" mudam o estado da sala várias vezes por segundo e não mexem no preview.
+  const files = useSyncExternalStore(
     (l) => sync.subscribe(l),
-    () => sync.state,
+    () => sync.state.files,
   );
   // O preview roda o jogo inteiro como um site: começa na página inicial e segue os links do próprio jogo.
-  const pages = st.files.map((f) => f.path).filter((p) => /[.]html?$/i.test(p)).sort();
+  const pages = files.map((f) => f.path).filter((p) => /[.]html?$/i.test(p)).sort();
   const startKey = `gfs-start-${room.id}`;
   const [start, setStart] = useState<string | null>(() => {
     try {
@@ -124,6 +126,8 @@ export function PreviewPane({ sync, room, onConsole }: { sync: RoomSync; room: R
     }
   };
   const timer = useRef<number | undefined>(undefined);
+  const pendingLogs = useRef<LogLine[]>([]);
+  const logTimer = useRef<number | undefined>(undefined);
   const autoRef = useRef(auto);
   autoRef.current = auto;
 
@@ -169,6 +173,7 @@ export function PreviewPane({ sync, room, onConsole }: { sync: RoomSync; room: R
       storage: storage.current,
       muted: mutedRef.current,
     });
+    pendingLogs.current = [];
     setLogs(warnings.map((text) => ({ level: "warn", text })));
     errs.current.clear();
     dropped.current = false;
@@ -207,10 +212,21 @@ export function PreviewPane({ sync, room, onConsole }: { sync: RoomSync; room: R
         return;
       }
       if (d.level === "error") noteErrorRef.current(String(d.text));
-      setLogs((l) => [...l.slice(-199), { level: String(e.data.level), text: String(e.data.text) }]);
+      // Junta as linhas e desenha o console no máximo ~5x/s (uma renderização por console.log roubava quadros do jogo).
+      pendingLogs.current.push({ level: String(d.level), text: String(d.text) });
+      if (logTimer.current === undefined) {
+        logTimer.current = window.setTimeout(() => {
+          logTimer.current = undefined;
+          const add = pendingLogs.current.splice(0);
+          setLogs((l) => [...l, ...add].slice(-200));
+        }, 200);
+      }
     };
     window.addEventListener("message", on);
-    return () => window.removeEventListener("message", on);
+    return () => {
+      window.removeEventListener("message", on);
+      window.clearTimeout(logTimer.current);
+    };
   }, []);
 
   const errors = logs.filter((l) => l.level === "error").length;
@@ -301,4 +317,4 @@ export function PreviewPane({ sync, room, onConsole }: { sync: RoomSync; room: R
       )}
     </section>
   );
-}
+});

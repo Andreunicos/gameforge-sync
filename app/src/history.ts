@@ -102,10 +102,10 @@ export function watchHistory(roomId: string, max: number, cb: (h: HistoryEntry[]
   );
 }
 
-/** `serverOnly`: ignora o retrato do cache em disco (o backup automático decide pelo último backup de verdade). */
-export function watchCheckpoints(roomId: string, cb: (c: Checkpoint[]) => void, serverOnly = false) {
+/** `serverOnly`: ignora o retrato do cache em disco (o backup automático decide pelo último backup de verdade). `max`: o backup automático só precisa do último (1 leitura em vez de 50 ao abrir a sala). */
+export function watchCheckpoints(roomId: string, cb: (c: Checkpoint[]) => void, serverOnly = false, max = 50) {
   return onSnapshot(
-    query(collection(db, "rooms", roomId, "checkpoints"), orderBy("ts", "desc"), limit(50)),
+    query(collection(db, "rooms", roomId, "checkpoints"), orderBy("ts", "desc"), limit(max)),
     { includeMetadataChanges: serverOnly },
     (snap) => {
       if (serverOnly && snap.metadata.fromCache) return;

@@ -49,11 +49,18 @@ export function resolvePath(from: string, spec: string): string | null {
 // Raiz falsa quando a sala não tem assets publicados: só serve para os links entre páginas resolverem.
 const FAKE_ROOT = "https://sala.gameforge.invalid/";
 
+/**
+ * console.log/info/warn que vão ao app por segundo; o resto só conta (game loop com console.log a cada quadro mandava
+ * 60+ postMessage/s, cada um com JSON.stringify no jogo e uma renderização da lista no app = FPS caindo). Erros passam sempre.
+ */
+export const CONSOLE_PER_SEC = 50;
+
 /** Roda antes do jogo: console → app, localStorage único da sala, navegação entre páginas → app. */
 export function shim(storage: Record<string, string>, root: string, muted: boolean) {
   return `(function(S,ROOT,MUTE){
 var post=function(m){m.__gfs=1;try{parent.postMessage(m,'*')}catch(e){}};
-var P=function(level,args){post({level:level,text:Array.prototype.map.call(args,function(a){try{return a instanceof Error?(a.stack||a.message):(typeof a==='object'?JSON.stringify(a):String(a))}catch(e){return String(a)}}).join(' ')})};
+var B=0,T=0,D=0;function drop(){post({level:'warn',text:'… '+D+' mensagens do console não mostradas aqui (o jogo escreveu mais de ${CONSOLE_PER_SEC} por segundo)'});D=0}
+var P=function(level,args){var n=Date.now();if(n-T>=1000){T=n;B=0}if(level!=='error'&&++B>${CONSOLE_PER_SEC}){if(!D++)setTimeout(drop,1000);return}post({level:level,text:Array.prototype.map.call(args,function(a){try{return a instanceof Error?(a.stack||a.message):(typeof a==='object'?JSON.stringify(a):String(a))}catch(e){return String(a)}}).join(' ')})};
 ['log','info','warn','error'].forEach(function(l){var o=console[l];console[l]=function(){P(l,arguments);return o.apply(console,arguments)}});
 addEventListener('error',function(e){if(e.message)P('error',[e.message+(e.lineno?' (linha '+e.lineno+')':'')])},true);
 addEventListener('unhandledrejection',function(e){var r=e.reason;P('error',['Promise rejeitada: '+(r&&r.message||r)])});

@@ -24,7 +24,7 @@ import {
   where,
 } from "firebase/firestore";
 import { mkdir, readDir, readFile, readTextFile, remove, rename, stat, writeFile, writeTextFile } from "@tauri-apps/plugin-fs";
-import { join } from "@tauri-apps/api/path";
+import { DISK_PARALLEL, eachLimit, pjoin } from "./sync/fsUtil";
 import { db } from "./firebase";
 import { countWrite } from "./usage";
 import { GODOT_IGNORE_PATH, IGNORE_PATH, SECRET_PATH } from "./sync/fileKinds";
@@ -514,9 +514,9 @@ export class AssetMirror {
 
   // ── interno ──
 
-  private accept(rel: string) {
+  private accept(rel: string, projects = this.d.projects()) {
     const r = rel.toLowerCase();
-    return isAssetPath(rel, this.d.kind) && this.d.projects().some((p) => p === "" || r.startsWith(p.toLowerCase() + "/"));
+    return isAssetPath(rel, this.d.kind) && projects.some((p) => p === "" || r.startsWith(p.toLowerCase() + "/"));
   }
 
   private subscribe() {
@@ -524,9 +524,10 @@ export class AssetMirror {
     this.off = watchAssets(
       this.roomId,
       (all, changed) => {
-        const ok = all.filter((m) => validManifest(m) && this.accept(m.path));
+        const projects = this.d.projects();
+        const ok = all.filter((m) => validManifest(m) && this.accept(m.path, projects));
         this.remote = new Map(ok.map((m) => [m.path.toLowerCase(), m]));
-        const list = this.first ? ok : changed.filter((m) => validManifest(m) && this.accept(m.path));
+        const list = this.first ? ok : changed.filter((m) => validManifest(m) && this.accept(m.path, projects));
         for (const m of list) this.enqueue(m.path, () => this.applyRemote(m));
         if (this.first) {
           this.first = false;
@@ -555,16 +556,22 @@ export class AssetMirror {
 
   private async scan(): Promise<{ rel: string; size: number; mtime: number }[]> {
     const out: { rel: string; size: number; mtime: number }[] = [];
-    const walk = async (rel: string) => {
+    const projects = this.d.projects(); // uma vez por varredura (refazia a lista da sala a cada arquivo)
+    // Pastas irmãs e o stat dos arquivos em paralelo (Content/ do Unreal tem milhares: um por vez levava muito).
+    const walk = async (rel: string): Promise<void> => {
+      const sub: string[] = [];
+      const files: string[] = [];
       for (const e of await readDir(rel ? await this.abs(rel) : this.d.dir)) {
         const p = rel ? `${rel}/${e.name}` : e.name;
         if (e.name.startsWith(".") || IGNORE_PATH.test(p) || GODOT_IGNORE_PATH.test(p)) continue;
-        if (e.isDirectory) await walk(p);
-        else if (e.isFile && this.accept(p)) {
-          const st = await this.statOf(p);
-          if (st) out.push({ rel: p, ...st });
-        }
+        if (e.isDirectory) sub.push(p);
+        else if (e.isFile && this.accept(p, projects)) files.push(p);
       }
+      await eachLimit(files, DISK_PARALLEL, async (p) => {
+        const st = await this.statOf(p);
+        if (st) out.push({ rel: p, ...st });
+      });
+      await Promise.all(sub.map(walk));
     };
     await walk("");
     return out;
@@ -688,10 +695,10 @@ export class AssetMirror {
   }
 
   private async abs(rel: string) {
-    return join(this.d.dir, ...rel.split("/"));
+    return pjoin(this.d.dir, ...rel.split("/"));
   }
   private async gfs(...p: string[]) {
-    return join(this.d.dir, ".gfs", ...p);
+    return pjoin(this.d.dir, ".gfs", ...p);
   }
   private parent = (f: string) => f.slice(0, Math.max(f.lastIndexOf("\\"), f.lastIndexOf("/")));
 

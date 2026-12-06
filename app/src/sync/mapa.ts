@@ -39,17 +39,29 @@ function symbols(path: string, text: string): string[] {
   return out;
 }
 
+function rowOf(p: string, t: string) {
+  const size = t.length > 50_000 ? `, ${Math.round(t.length / 1000)}KB` : "";
+  const lines = t.split("\n");
+  // Linha gigante = dado em texto (música/imagem em base64): uma busca nele devolve MBs. Avisa o Claude.
+  if (lines.some((l) => l.length > 100_000)) return `${p} (${lines.length}L${size}) ⚠ DADOS em texto, não busque nem abra`;
+  return `${p} (${lines.length}L${size}) ${symbols(p, t).join(" ")}`.trimEnd();
+}
+
+// Linha de cada arquivo guardada junto com o texto: o app refaz o mapa 5 s depois de cada mudança na sala e agora só relê
+// o arquivo que mudou (sala de 12 MB: ~130 ms de tela parada a cada vez).
+const rowCache = new Map<string, { t: string; row: string }>();
+
 export function buildMap(files: [path: string, text: string][], roomName: string): string {
   let bytes = 0;
   const rows = [...files]
     .sort((a, b) => a[0].localeCompare(b[0]))
     .map(([p, t]) => {
       bytes += t.length;
-      const size = t.length > 50_000 ? `, ${Math.round(t.length / 1000)}KB` : "";
-      const lines = t.split("\n");
-      // Linha gigante = dado em texto (música/imagem em base64): uma busca nele devolve MBs. Avisa o Claude.
-      if (lines.some((l) => l.length > 100_000)) return `${p} (${lines.length}L${size}) ⚠ DADOS em texto, não busque nem abra`;
-      return `${p} (${lines.length}L${size}) ${symbols(p, t).join(" ")}`.trimEnd();
+      const c = rowCache.get(p);
+      if (c && c.t === t) return c.row;
+      const row = rowOf(p, t);
+      rowCache.set(p, { t, row });
+      return row;
     });
   const head = `# MAPA da sala "${roomName}"
 Índice gerado do código (nome@linha). Use assim: ache o nome aqui, depois leia só as linhas dele (Read com offset/limit). Não abra arquivo inteiro.

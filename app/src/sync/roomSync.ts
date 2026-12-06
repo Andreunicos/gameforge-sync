@@ -193,7 +193,8 @@ export class RoomSync {
         roomId: this.roomId,
         author: this.author,
         onStatus: (p, status, detail) => {
-          this.set({ statuses: { ...this.state.statuses, [p]: status } });
+          // "editando" chega a cada tecla: só avisa a tela quando o status muda (senão a sala inteira re-renderiza por tecla).
+          if (this.state.statuses[p] !== status) this.set({ statuses: { ...this.state.statuses, [p]: status } });
           if (status === "error" && detail) this.onToast({ kind: "error", text: `Erro ao gravar ${p}: ${detail}` });
           if (status === "too-big" && detail) this.onToast({ kind: "error", text: detail });
         },

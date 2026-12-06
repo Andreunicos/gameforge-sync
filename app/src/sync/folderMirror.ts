@@ -5,7 +5,6 @@
 // Usa o mesmo formato do gfs (.gfs/state.json + .gfs/base/), então o gfs funciona na mesma pasta
 // quando o app estiver fechado.
 import { exists, mkdir, readDir, readTextFile, remove, watch, writeFile, writeTextFile, type UnwatchFn } from "@tauri-apps/plugin-fs";
-import { join } from "@tauri-apps/api/path";
 import { invoke } from "@tauri-apps/api/core";
 import { doc, runTransaction } from "firebase/firestore";
 import { db } from "../firebase";
@@ -25,6 +24,7 @@ import { editorAlive, projectDirs, roomProject } from "../unreal";
 import { GODOT_IGNORE_PATH, IGNORE_PATH, UNREAL_IGNORE_PATH, hasSecretContent, isCodePath } from "./fileKinds";
 import { conflictHint, godotProjectDirs } from "../godot";
 import { AssetMirror, isAssetPath, mbText } from "../assets";
+import { DISK_PARALLEL, eachLimit, pjoin } from "./fsUtil";
 
 const IGNORE = IGNORE_PATH; // inclui builds/ = saída do botão BUILD
 const LOCAL_DEBOUNCE_MS = 700;
@@ -107,7 +107,7 @@ export class FolderMirror {
     this.onStatus({ state: "starting" });
     try {
       this.dir = await this.pickDir();
-      await mkdir(await join(this.dir, ".gfs", "base"), { recursive: true });
+      await mkdir(pjoin(this.dir, ".gfs", "base"), { recursive: true });
       await this.writeClaudeSettings().catch((e) => console.warn(".claude/settings.json:", e));
       await this.loadState();
       await this.sync.whenLoaded();
@@ -189,11 +189,11 @@ export class FolderMirror {
    * Mescla com o que já existe (nunca apaga chave de ninguém); JSON estragado = não mexe.
    */
   private async writeClaudeSettings() {
-    const f = await join(this.dir, ".claude", "settings.json");
+    const f = pjoin(this.dir, ".claude", "settings.json");
     const cur = (await exists(f)) ? await readTextFile(f) : null;
     const next = mergeClaudeSettings(cur, this.room.kind);
     if (next === null) return;
-    await mkdir(await join(this.dir, ".claude"), { recursive: true });
+    await mkdir(pjoin(this.dir, ".claude"), { recursive: true });
     await writeTextFile(f, next);
   }
 
@@ -217,7 +217,7 @@ export class FolderMirror {
   private writeMap() {
     if (this.stopped) return;
     const files = this.sync.remoteFiles().map((f): [string, string] => [f.path, f.content]);
-    void (async () => writeTextFile(await join(this.dir, ".gfs", "MAPA.md"), buildMap(files, this.room.name)))().catch((e) =>
+    void (async () => writeTextFile(pjoin(this.dir, ".gfs", "MAPA.md"), buildMap(files, this.room.name)))().catch((e) =>
       console.warn("mapa da sala:", e),
     );
   }
@@ -226,36 +226,39 @@ export class FolderMirror {
 
   private async syncImgs(imgs: { id: string; data: string }[]) {
     if (this.stopped) return;
-    const d = await join(this.dir, ".gfs", "bugs");
+    const d = pjoin(this.dir, ".gfs", "bugs");
     await mkdir(d, { recursive: true });
     const have = new Set((await readDir(d)).map((e) => e.name));
     const want = new Set(imgs.map((i) => `${i.id}.jpg`));
     for (const i of imgs) {
-      if (!have.has(`${i.id}.jpg`)) await writeFile(await join(d, `${i.id}.jpg`), Uint8Array.from(atob(i.data), (c) => c.charCodeAt(0)));
+      if (!have.has(`${i.id}.jpg`)) await writeFile(pjoin(d, `${i.id}.jpg`), Uint8Array.from(atob(i.data), (c) => c.charCodeAt(0)));
     }
-    for (const n of have) if (n.endsWith(".jpg") && !want.has(n)) await remove(await join(d, n));
+    for (const n of have) if (n.endsWith(".jpg") && !want.has(n)) await remove(pjoin(d, n));
   }
 
   // ── estado em disco (formato do gfs) ───────────────────────────────────
 
   private async abs(path: string) {
-    return join(this.dir, ...path.split("/"));
+    return pjoin(this.dir, ...path.split("/"));
   }
 
   private async baseFile(path: string) {
-    return join(this.dir, ".gfs", "base", ...path.split("/"));
+    return pjoin(this.dir, ".gfs", "base", ...path.split("/"));
   }
 
   private async loadState() {
-    const f = await join(this.dir, ".gfs", "state.json");
+    const f = pjoin(this.dir, ".gfs", "state.json");
     if (!(await exists(f))) return;
     const st = JSON.parse(await readTextFile(f)) as { roomId: string; files: Record<string, { version: number }> };
     if (st.roomId !== this.room.id) return;
-    for (const [path, { version }] of Object.entries(st.files ?? {})) {
-      const bf = await this.baseFile(path);
-      const content = (await exists(bf)) ? await readTextFile(bf) : "";
-      this.base.set(path, { content, version });
-    }
+    const entries = Object.entries(st.files ?? {});
+    const contents: string[] = [];
+    await eachLimit([...entries.keys()], DISK_PARALLEL, async (k) => {
+      const bf = await this.baseFile(entries[k][0]);
+      // Base que não existe = "" (como antes); outro erro de leitura continua parando a pasta.
+      contents[k] = await readTextFile(bf).catch(async (e) => ((await exists(bf)) ? Promise.reject(e) : ""));
+    });
+    entries.forEach(([path, { version }], k) => this.base.set(path, { content: contents[k], version }));
   }
 
   private scheduleSave() {
@@ -267,7 +270,7 @@ export class FolderMirror {
     if (!this.dir) return;
     const files = Object.fromEntries([...this.base].map(([p, b]) => [p, { version: b.version, updateTime: "" }]));
     const st = { roomId: this.room.id, roomName: this.room.name, lastSync: new Date().toISOString(), files };
-    await writeTextFile(await join(this.dir, ".gfs", "state.json"), JSON.stringify(st, null, 2));
+    await writeTextFile(pjoin(this.dir, ".gfs", "state.json"), JSON.stringify(st, null, 2));
   }
 
   private async setBase(path: string, b: Base) {
@@ -279,7 +282,7 @@ export class FolderMirror {
   }
 
   private async writeBackup(path: string, content: string) {
-    const f = await join(this.dir, ".gfs", "backup", ...path.split("/"));
+    const f = pjoin(this.dir, ".gfs", "backup", ...path.split("/"));
     await mkdir(f.slice(0, Math.max(f.lastIndexOf("\\"), f.lastIndexOf("/"))), { recursive: true });
     await writeTextFile(f, content);
   }
@@ -301,13 +304,15 @@ export class FolderMirror {
 
   private async scanDisk(): Promise<string[]> {
     const out: string[] = [];
-    const walk = async (rel: string) => {
+    const walk = async (rel: string): Promise<void> => {
+      const sub: string[] = [];
       for (const e of await readDir(rel ? await this.abs(rel) : this.dir)) {
         const p = rel ? `${rel}/${e.name}` : e.name;
         if (this.ignored(p) || e.name.startsWith(".")) continue;
-        if (e.isDirectory) await walk(p);
+        if (e.isDirectory) sub.push(p);
         else if (e.isFile && isCodePath(p, this.room.kind)) out.push(p);
       }
+      await Promise.all(sub.map(walk)); // pastas irmãs ao mesmo tempo (antes: uma ida ao disco por vez)
     };
     await walk("");
     return out;
@@ -329,8 +334,8 @@ export class FolderMirror {
   /** Ao ligar: alinha pasta e sala (inclusive o que mudou com o app fechado). */
   private async reconcile() {
     const remote = new Map(this.sync.remoteFiles().map((f) => [f.path, f]));
-    for (const f of remote.values()) {
-      await this.enqueue(f.path, async () => {
+    await eachLimit([...remote.values()], DISK_PARALLEL, (f) =>
+      this.enqueue(f.path, async () => {
         const b = this.base.get(f.path);
         const disk = await this.readDisk(f.path);
         if (!b) {
@@ -360,8 +365,8 @@ export class FolderMirror {
         } else if (disk !== b.content) {
           await this.push(f.path);
         }
-      });
-    }
+      }),
+    );
     if (this.backups > 0) {
       this.sync.onToast({
         kind: "info",
@@ -370,7 +375,7 @@ export class FolderMirror {
     }
     // Arquivos novos criados na pasta com o app fechado.
     const onDisk = await this.scanDisk();
-    for (const p of onDisk) if (!remote.has(p)) await this.enqueue(p, () => this.push(p));
+    await eachLimit(onDisk.filter((p) => !remote.has(p)), DISK_PARALLEL, (p) => this.enqueue(p, () => this.push(p)));
 
     // Toda sala ganha as regras do Claude e a visão do jogo.
     if (this.canEdit) {

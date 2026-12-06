@@ -1,6 +1,6 @@
 // Cópia de app/src/diff.ts.
 // Diferença entre duas versões de um arquivo: estatística (+/−, em que funções) e linhas para mostrar.
-import { diffComm } from "node-diff3";
+import { diffComm } from "./diff3";
 
 export type DiffLine = { t: "same" | "add" | "del"; text: string; old?: number; neu?: number } | { t: "gap"; n: number };
 
@@ -23,11 +23,16 @@ export function diffStats(prev: string | null, next: string) {
   if (prev === null) return { added: next ? next.split("\n").length : 0, removed: 0, where: [] as string[] };
   const a = prev.split("\n");
   const b = next.split("\n");
+  // Início e fim iguais ficam fora do diff (roda a cada gravação: edição num ponto só vira diff de poucas linhas).
+  let head = 0;
+  while (head < a.length && head < b.length && a[head] === b[head]) head++;
+  let tail = 0;
+  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
   let added = 0;
   let removed = 0;
-  let bi = 0;
+  let bi = head;
   const where = new Set<string>();
-  for (const part of diffComm(a, b)) {
+  for (const part of diffComm(a.slice(head, a.length - tail), b.slice(head, b.length - tail))) {
     if (part.common) {
       bi += part.common.length;
       continue;

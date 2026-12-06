@@ -219,6 +219,7 @@ function Workspace({ user, room, sync }: { user: User; room: Room; sync: RoomSyn
           if (alive) void maybeAutoCheckpoint(room.id, sync.remoteFiles(), cps[0], me).catch((e) => console.warn("backup automático:", e));
         },
         true,
+        1,
       );
     });
     return () => {

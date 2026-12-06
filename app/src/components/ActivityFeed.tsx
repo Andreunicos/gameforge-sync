@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { collection, limit, onSnapshot, orderBy, query } from "firebase/firestore";
 import { db } from "../firebase";
 import { colorFor } from "../auth";
@@ -12,7 +12,8 @@ function ago(ms: number) {
   return `${Math.floor(s / 86400)} d`;
 }
 
-export function ActivityFeed({ roomId }: { roomId: string }) {
+// memo: a sala re-renderiza a cada mudança de presença; o feed só muda com o próprio onSnapshot.
+export const ActivityFeed = memo(function ActivityFeed({ roomId }: { roomId: string }) {
   const [events, setEvents] = useState<ActivityEvent[]>([]);
   const [, tick] = useState(0);
 
@@ -44,4 +45,4 @@ export function ActivityFeed({ roomId }: { roomId: string }) {
       </ul>
     </div>
   );
-}
+});

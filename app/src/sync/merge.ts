@@ -1,4 +1,4 @@
-import { diff3Merge } from "node-diff3";
+import { diff3Merge } from "../diff3";
 
 export interface Merge3Result {
   text: string;
