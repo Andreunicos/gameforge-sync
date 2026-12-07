@@ -5,7 +5,7 @@ import {
   appIdFor,
   buildState,
   buildWithoutOptimizing,
-  cancelOptimize,
+  cancelBuild,
   downloadOld,
   nextVersion,
   onBuild,
@@ -182,8 +182,14 @@ export function BuildPanel({
                 {st.phase === "baixando" && "Baixando os arquivos…"}
                 {st.phase === "pronto" && "✅ Build pronto!"}
                 {st.phase === "erro" && "❌ O build falhou"}
+                {st.phase === "cancelado" && "⏹ Build cancelado"}
               </b>
               {running && <span className="small muted">{elapsed(st.startedAt)}</span>}
+              {running && (
+                <button className="small" disabled={st.canceling} onClick={() => cancelBuild(room.id)}>
+                  {st.canceling ? "Cancelando…" : "⏹ Cancelar build"}
+                </button>
+              )}
             </div>
             <div className="build-jobs">
               {(Object.keys(st.jobs) as (keyof typeof st.jobs)[]).map((k) => (
@@ -197,7 +203,6 @@ export function BuildPanel({
               <div className="row small" style={{ gap: 8 }}>
                 <progress className="grow" max={st.opt?.total ?? 1} value={st.opt?.done ?? 0} />
                 <span className="muted ellipsis" style={{ maxWidth: 200 }}>{st.opt?.label ?? "iniciando…"}</span>
-                <button className="ghost small" onClick={() => cancelOptimize(room.id)}>Cancelar</button>
               </div>
             )}
             {st.report && (

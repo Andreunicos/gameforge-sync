@@ -19,6 +19,7 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  type DocumentReference,
   type Timestamp,
 } from "firebase/firestore";
 import { db } from "./firebase";
@@ -66,7 +67,9 @@ export interface BuildRecord {
 export type JobState = "fila" | "compilando" | "pronto" | "erro" | "pulado";
 
 export interface BuildState {
-  phase: "idle" | "otimizando" | "enviando" | "compilando" | "baixando" | "pronto" | "erro";
+  phase: "idle" | "otimizando" | "enviando" | "compilando" | "baixando" | "pronto" | "erro" | "cancelado";
+  /** Clicou em cancelar: para no próximo passo. */
+  canceling?: boolean;
   targets: Target[];
   jobs: Partial<Record<"web" | "pc" | "android" | "windows" | "linux", JobState>>;
   startedAt: number;
@@ -199,8 +202,14 @@ function downloadInBrowser(name: string, html: string) {
 const running = new Map<string, OptRun>();
 const lastParams = new Map<string, BuildParams>();
 
-/** Cancela a otimização em andamento (depois dela o build na nuvem segue sozinho). */
-export const cancelOptimize = (roomId: string) => running.get(roomId)?.cancel();
+const canceled = new Set<string>();
+
+/** Cancela em qualquer fase e modo: o runBuild para no próximo passo (e derruba o workflow, se já houver). */
+export function cancelBuild(roomId: string) {
+  canceled.add(roomId);
+  running.get(roomId)?.cancel();
+  set(roomId, { canceling: true });
+}
 
 /** Depois de uma falha na otimização: gera do jeito de antes. */
 export function buildWithoutOptimizing(roomId: string) {
@@ -212,6 +221,12 @@ export async function runBuild(p0: BuildParams) {
   const roomId = p0.room.id;
   if (["otimizando", "enviando", "compilando", "baixando"].includes(buildState(roomId).phase)) throw new Error("Já tem um build rodando nesta sala.");
   lastParams.set(roomId, p0);
+  canceled.delete(roomId);
+  const check = () => {
+    if (canceled.has(roomId)) throw new Error("cancelado");
+  };
+  /** O que já existe na nuvem e precisa ser desfeito se cancelar. */
+  let remote: { token: string; branch: string; runId?: number; rec?: DocumentReference } | undefined;
   let p = p0;
   const slug = roomSlug(p.room.name);
   const cloud = p.targets.filter((t): t is Exclude<Target, "web" | "windows-pc"> => t !== "web" && t !== "windows-pc");
@@ -231,6 +246,7 @@ export async function runBuild(p0: BuildParams) {
     opt: undefined,
     report: undefined,
     offerPlain: false,
+    canceling: false,
   });
 
   const files: { name: string; size: number }[] = [];
@@ -244,11 +260,13 @@ export async function runBuild(p0: BuildParams) {
         running.set(roomId, run);
         res = await run.promise;
       } catch (e) {
+        check();
         set(roomId, { offerPlain: true });
         throw new Error(`Otimização falhou: ${e instanceof Error ? e.message : String(e)}`);
       } finally {
         running.delete(roomId);
       }
+      check();
       p = { ...p, files: res.files };
       set(roomId, { phase: "enviando", opt: undefined, report: res });
       // Sourcemap: só na pasta local de builds (nunca na fábrica nem em web/).
@@ -265,7 +283,10 @@ export async function runBuild(p0: BuildParams) {
       } else {
         dir ??= await roomBuildDir(p.room, p.version);
         await invoke("write_build_file", { dir, name: `${slug}-${p.version}-web.html`, content: html });
-        for (const f of p.files) await invoke("write_build_file", { dir, name: `web/${f.path}`, content: f.content });
+        for (const f of p.files) {
+          check();
+          await invoke("write_build_file", { dir, name: `web/${f.path}`, content: f.content });
+        }
         files.push({ name: `${slug}-${p.version}-web.html`, size: html.length }, { name: "web/ (pasta para hospedar)", size: 0 });
       }
       set(roomId, { jobs: { ...buildState(roomId).jobs, web: "pronto" }, dir, files: [...files] });
@@ -280,15 +301,20 @@ export async function runBuild(p0: BuildParams) {
       const roomDir = await invoke<string>("room_dir", { slug, roomId });
       dir = await join(roomDir, "builds", `${stamp(p.version)}-windows`);
       for (const [asset, name] of plan.downloads) {
+        check();
         const a = shell.assets.find((x) => x.name === asset);
         if (!a) throw new Error(`A fábrica ainda não tem ${asset}. Espere alguns minutos e tente de novo.`);
         await invoke("download_asset", { url: a.url, token, dir, name });
         files.push({ name, size: a.size });
       }
-      for (const w of plan.writes) await invoke("write_build_file", { dir, ...w });
+      for (const w of plan.writes) {
+        check();
+        await invoke("write_build_file", { dir, ...w });
+      }
       files.push({ name: "game/ + game.json (vão junto com o .exe)", size: 0 });
       set(roomId, { jobs: { ...buildState(roomId).jobs, pc: "pronto" }, dir, files: [...files] });
     }
+    check();
     if (!cloud.length) {
       set(roomId, { phase: "pronto", dir });
       if (dir && p.targets.includes("windows-pc")) void invoke("reveal_build", { dir }).catch(() => {});
@@ -319,6 +345,7 @@ export async function runBuild(p0: BuildParams) {
       size += f.content.length;
     }
     for (const f of big) {
+      check();
       const b = await gh<{ sha: string }>(token, "/git/blobs", { method: "POST", body: JSON.stringify({ content: f.content, encoding: "utf-8" }) });
       batches[0].push({ path: f.path, mode: "100644", type: "blob", sha: b.sha });
       await sleep(400);
@@ -326,6 +353,7 @@ export async function runBuild(p0: BuildParams) {
     let baseTree = base.tree.sha;
     let tree = { sha: baseTree };
     for (const entries of batches) {
+      check();
       if (!entries.length) continue;
       tree = await gh<{ sha: string }>(token, "/git/trees", { method: "POST", body: JSON.stringify({ base_tree: baseTree, tree: entries }) });
       baseTree = tree.sha;
@@ -335,7 +363,10 @@ export async function runBuild(p0: BuildParams) {
       method: "POST",
       body: JSON.stringify({ message: `Build ${p.room.name} ${p.version} (${p.by.name})`, tree: tree.sha, parents: [main.object.sha] }),
     });
+    check();
     await gh(token, "/git/refs", { method: "POST", body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: commit.sha }) });
+    remote = { token, branch };
+    check();
     const disp = await gh<{ workflow_run_id?: number }>(token, "/actions/workflows/build.yml/dispatches", {
       method: "POST",
       body: JSON.stringify({ ref: branch, inputs: { targets: cloud.join(",") }, return_run_details: true }),
@@ -348,6 +379,8 @@ export async function runBuild(p0: BuildParams) {
       runId = runs.workflow_runs[0]?.id;
     }
     if (!runId) throw new Error("A fábrica não começou o build. Tente de novo.");
+    remote.runId = runId;
+    check();
     set(roomId, { phase: "compilando", runUrl: `https://github.com/${REPO}/actions/runs/${runId}` });
 
     const rec = await addDoc(collection(db, "rooms", roomId, "builds"), {
@@ -360,12 +393,16 @@ export async function runBuild(p0: BuildParams) {
       ts: serverTimestamp(),
     });
     countWrite();
+    remote.rec = rec;
 
     // 3) Acompanha cada plataforma.
     let conclusion = "";
     let smokeFailed = false;
     for (;;) {
-      await sleep(10_000);
+      for (let i = 0; i < 10; i++) {
+        check();
+        await sleep(1000);
+      }
       const [run, jobList] = await Promise.all([
         gh<{ status: string; conclusion: string | null }>(token, `/actions/runs/${runId}`),
         gh<{ jobs: { name: string; status: string; conclusion: string | null }[] }>(token, `/actions/runs/${runId}/jobs`),
@@ -404,6 +441,7 @@ export async function runBuild(p0: BuildParams) {
       /* nenhuma plataforma terminou */
     }
     for (const a of assets) {
+      check();
       await invoke("download_asset", { url: a.url, token, dir, name: a.name });
       files.push({ name: a.name, size: a.size });
       set(roomId, { files: [...files], dir });
@@ -422,7 +460,23 @@ export async function runBuild(p0: BuildParams) {
     set(roomId, { phase: "pronto", dir });
     if (dir) void invoke("reveal_build", { dir }).catch(() => {});
   } catch (e) {
-    set(roomId, { phase: "erro", error: e instanceof Error ? e.message : String(e), files: [...files] });
+    if (!canceled.has(roomId)) {
+      set(roomId, { phase: "erro", error: e instanceof Error ? e.message : String(e), files: [...files] });
+      return;
+    }
+    let error: string | undefined;
+    if (remote) {
+      const { token, branch, runId, rec } = remote;
+      if (runId) {
+        // 409 = o workflow já tinha terminado.
+        await gh(token, `/actions/runs/${runId}/cancel`, { method: "POST" }).catch((x) => {
+          error = `Parei de acompanhar, mas a nuvem não confirmou o cancelamento: ${x instanceof Error ? x.message : String(x)}`;
+        });
+      }
+      await gh(token, `/git/refs/heads/${branch}`, { method: "DELETE" }).catch(() => {});
+      if (rec) await updateDoc(rec, { status: "failure" }).catch(() => {});
+    }
+    set(roomId, { phase: "cancelado", error, files: [...files], opt: undefined });
   }
 }
 
