@@ -7,6 +7,7 @@
 // só deixam as contas autorizadas lerem.
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { join } from "@tauri-apps/api/path";
+import { readFile, writeFile } from "@tauri-apps/plugin-fs";
 import {
   addDoc,
   collection,
@@ -25,7 +26,7 @@ import {
 import { db } from "./firebase";
 import type { OptOptions, OptResult } from "./optimize";
 import { optimizeInWorker, type OptRun } from "./optimizeRun";
-import { pcPlan } from "./pcbuild";
+import { packExe, pcPlan } from "./pcbuild";
 import { buildPreview, findEntry } from "./preview";
 import { roomSlug } from "./sync/folderMirror";
 import { countWrite } from "./usage";
@@ -38,7 +39,7 @@ export type Target = "web" | "windows-pc" | "android-apk" | "android-aab" | "win
 
 export const TARGETS: { id: Target; label: string; hint: string; minutes: string }[] = [
   { id: "web", label: "Web (.html)", hint: "Um arquivo só que abre no navegador + pasta para hospedar", minutes: "na hora" },
-  { id: "windows-pc", label: "Windows (.exe)", hint: "Montado no seu PC: .exe + pasta do jogo, sem instalador", minutes: "segundos" },
+  { id: "windows-pc", label: "Windows (.exe)", hint: "Montado no seu PC: um .exe só, portátil", minutes: "segundos" },
   { id: "android-apk", label: "Android (.apk)", hint: "Instala direto no celular", minutes: "~8 min" },
   { id: "android-aab", label: "Android (.aab)", hint: "Para enviar à Play Store", minutes: "~8 min" },
   { id: "windows", label: "Windows com instalador (nuvem)", hint: "Compilado no GitHub: instalador + portátil", minutes: "~6 min" },
@@ -297,21 +298,18 @@ export async function runBuild(p0: BuildParams) {
       set(roomId, { jobs: { ...buildState(roomId).jobs, pc: "compilando" } });
       const plan = pcPlan(p.files, { name: p.room.name, slug, appId: appIdFor(p.room), version: p.version, entry: p.entry ?? "index.html" });
       const token = await buildToken();
-      const shell = await gh<{ assets: { name: string; url: string; size: number }[] }>(token, "/releases/tags/shell-windows");
+      const release = await gh<{ assets: { name: string; url: string }[] }>(token, "/releases/tags/shell-windows-2");
+      const asset = release.assets.find((x) => x.name === plan.shell);
+      if (!asset) throw new Error("A fábrica ainda não tem a casca pronta. Espere alguns minutos e tente de novo.");
       const roomDir = await invoke<string>("room_dir", { slug, roomId });
       dir = await join(roomDir, "builds", `${stamp(p.version)}-windows`);
-      for (const [asset, name] of plan.downloads) {
-        check();
-        const a = shell.assets.find((x) => x.name === asset);
-        if (!a) throw new Error(`A fábrica ainda não tem ${asset}. Espere alguns minutos e tente de novo.`);
-        await invoke("download_asset", { url: a.url, token, dir, name });
-        files.push({ name, size: a.size });
-      }
-      for (const w of plan.writes) {
-        check();
-        await invoke("write_build_file", { dir, ...w });
-      }
-      files.push({ name: "game/ + game.json (vão junto com o .exe)", size: 0 });
+      check();
+      await invoke("download_asset", { url: asset.url, token, dir, name: plan.exe });
+      check();
+      const exe = await join(dir, plan.exe);
+      const packed = await packExe(await readFile(exe), plan.game);
+      await writeFile(exe, packed);
+      files.push({ name: plan.exe, size: packed.length });
       set(roomId, { jobs: { ...buildState(roomId).jobs, pc: "pronto" }, dir, files: [...files] });
     }
     check();
