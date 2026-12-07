@@ -37,10 +37,10 @@ export type Target = "web" | "windows-pc" | "android-apk" | "android-aab" | "win
 
 export const TARGETS: { id: Target; label: string; hint: string; minutes: string }[] = [
   { id: "web", label: "Web (.html)", hint: "Um arquivo só que abre no navegador + pasta para hospedar", minutes: "na hora" },
-  { id: "windows-pc", label: "Windows no seu PC", hint: "Portátil (.exe + pasta do jogo), montado aqui, sem a nuvem", minutes: "segundos" },
+  { id: "windows-pc", label: "Windows (.exe)", hint: "Montado no seu PC: .exe + pasta do jogo, sem instalador", minutes: "segundos" },
   { id: "android-apk", label: "Android (.apk)", hint: "Instala direto no celular", minutes: "~8 min" },
   { id: "android-aab", label: "Android (.aab)", hint: "Para enviar à Play Store", minutes: "~8 min" },
-  { id: "windows", label: "Windows (.exe)", hint: "Instalador + versão portátil", minutes: "~6 min" },
+  { id: "windows", label: "Windows com instalador (nuvem)", hint: "Compilado no GitHub: instalador + portátil", minutes: "~6 min" },
   { id: "linux", label: "Linux", hint: ".AppImage + .deb", minutes: "~6 min" },
 ];
 

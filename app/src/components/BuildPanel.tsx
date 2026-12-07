@@ -29,7 +29,7 @@ const JOB_LABEL: Record<JobState, string> = {
   pulado: "— pulado",
 };
 
-const PLAT_LABEL = { web: "Web", pc: "Windows no PC", android: "Android", windows: "Windows", linux: "Linux" } as const;
+const PLAT_LABEL = { web: "Web", pc: "Windows (no seu PC)", android: "Android", windows: "Windows (nuvem)", linux: "Linux" } as const;
 
 function size(n: number) {
   if (!n) return "";
@@ -202,7 +202,7 @@ export function BuildPanel({
             )}
             {st.report && (
               <p className="small">
-                ⚡ Otimizado: {size(st.report.before)} → <b>{size(st.report.after)}</b> ({Math.max(0, Math.round((1 - st.report.after / st.report.before) * 100))}% menor) em{" "}
+                ⚡ Otimizado: {size(st.report.before)} → <b>{size(st.report.after)}</b> {st.report.after < st.report.before && `(${Math.round((1 - st.report.after / st.report.before) * 100)}% menor) `}em{" "}
                 {(st.report.ms / 1000).toFixed(1)} s
                 {st.report.libs.length > 0 && ` · ${st.report.libs.length} biblioteca(s) embutida(s)`}
                 {st.report.warnings.map((w) => (
