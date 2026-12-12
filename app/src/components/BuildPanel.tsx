@@ -152,10 +152,11 @@ export function BuildPanel({
             </div>
             <div className="build-opt" style={{ marginTop: 12 }}>
               <b className="small">Otimizar o build</b>
+              <p className="small muted" style={{ margin: "2px 0" }}>Documentos (.md) e as pastas docs/ e tools/ nunca vão dentro do jogo.</p>
               <label className="row small" style={{ gap: 6 }}>
                 <input type="checkbox" checked={opt.minify} onChange={(e) => setOpt({ ...opt, minify: e.target.checked })} />
                 <span>
-                  Minificar e juntar <span className="muted">· deixa o jogo menor e mais rápido de abrir (o código continua legível no navegador; sem ofuscação)</span>
+                  Minificar e juntar <span className="muted">· junta o código e tira os comentários (sem ofuscação)</span>
                 </span>
               </label>
               <label className="row small" style={{ gap: 6, opacity: opt.minify ? 1 : 0.5 }}>

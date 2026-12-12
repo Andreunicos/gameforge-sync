@@ -54,6 +54,16 @@ export interface OptResult {
 
 export class OptError extends Error {}
 
+/** Anotações e ferramentas do time: ficam na sala, nunca vão dentro do jogo (vale para todo BUILD). */
+export const isDevFile = (path: string) => /\.(md|py|ps1|sh|bat|cmd)$/i.test(path) || /^(docs|tools)\//i.test(path);
+
+/**
+ * O minificador não mexe em texto entre crases, onde moram os shaders (e seus comentários).
+ * No código minificado só há linha indentada dentro desses textos, então é só nelas que mexemos.
+ */
+export const stripShaderComments = (js: string) =>
+  js.replace(/^[ \t]+\/\/[^\n`]*$/gm, "").replace(/^([ \t]+[^\n`"'/]*;)[ \t]*\/\/[^\n`]*$/gm, "$1");
+
 const enc = new TextEncoder();
 const bytes = (s: string) => enc.encode(s).length;
 
@@ -326,7 +336,7 @@ export async function optimizeFiles(input: OptFile[], opts: OptOptions, deps: Op
       for (const o of r.outputFiles ?? []) {
         const name = rel(o.path);
         if (name.endsWith(".map")) maps.push({ name, content: o.text });
-        else newFiles.set(name, o.text);
+        else newFiles.set(name, /\.m?js$/.test(name) ? stripShaderComments(o.text) : o.text);
       }
       for (const [file, o] of Object.entries(r.metafile!.outputs)) {
         if (o.entryPoint) built.set(o.entryPoint.replace(/^gfs:/, ""), rel(file));
@@ -349,7 +359,7 @@ export async function optimizeFiles(input: OptFile[], opts: OptOptions, deps: Op
     finalHtml.set(page, res);
 
     async function rewriteToken(t: Tok): Promise<string> {
-      if (t.kind === "comment") return t.text;
+      if (t.kind === "comment") return "";
       if (t.kind === "style") {
         if (/\btype\s*=\s*["']?(?!text\/css)/i.test(t.attrs)) return t.text;
         const css = await minCss(t.body, `${page} <style>`, true);
@@ -428,7 +438,7 @@ export async function optimizeFiles(input: OptFile[], opts: OptOptions, deps: Op
         if (cssFiles.includes(p)) result.set(p, await minCss(c, p));
         else {
           const m = await esbuild.transform(c, { minify: true, loader: "js", legalComments: "inline", sourcefile: p, sourcemap: opts.sourcemap ? "external" : false });
-          result.set(p, m.code);
+          result.set(p, stripShaderComments(m.code));
           if (opts.sourcemap && m.map) maps.push({ name: `${p}.map`, content: m.map });
         }
         minified++;

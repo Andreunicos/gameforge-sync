@@ -25,6 +25,7 @@ import {
 } from "firebase/firestore";
 import { db } from "./firebase";
 import type { OptOptions, OptResult } from "./optimize";
+import { isDevFile } from "./optimize";
 import { optimizeInWorker, type OptRun } from "./optimizeRun";
 import { packExe, pcPlan } from "./pcbuild";
 import { buildPreview, findEntry } from "./preview";
@@ -228,7 +229,8 @@ export async function runBuild(p0: BuildParams) {
   };
   /** O que já existe na nuvem e precisa ser desfeito se cancelar. */
   let remote: { token: string; branch: string; runId?: number; rec?: DocumentReference } | undefined;
-  let p = p0;
+  // Anotações (.md, docs/, tools/…) ficam só na sala.
+  let p = { ...p0, files: p0.files.filter((f) => !isDevFile(f.path)) };
   const slug = roomSlug(p.room.name);
   const cloud = p.targets.filter((t): t is Exclude<Target, "web" | "windows-pc"> => t !== "web" && t !== "windows-pc");
   const jobs: BuildState["jobs"] = {};

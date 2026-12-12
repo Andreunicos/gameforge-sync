@@ -4,7 +4,7 @@ import { join, relative } from "node:path";
 import vm from "node:vm";
 import * as esbuild from "esbuild-wasm";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { LIB_HOSTS, OptError, downloadLib, libPath, optimizeFiles, type OptFile, type OptResult } from "../src/optimize";
+import { isDevFile, stripShaderComments, LIB_HOSTS, OptError, downloadLib, libPath, optimizeFiles, type OptFile, type OptResult } from "../src/optimize";
 
 beforeAll(async () => {
   await esbuild.initialize({});
@@ -113,6 +113,21 @@ describe("import() com caminho montado", () => {
     expect(all).toContain("ola-pt");
     expect(all).toContain("hello-en");
     expect(r.warnings).toEqual([]);
+  });
+});
+
+describe("o que não vai no jogo", () => {
+  it("anotações e ferramentas ficam de fora", () => {
+    expect(["GDD.md", "CLAUDE.md", "docs/a.png", "tools/x.mjs", "a/b.py"].filter((p) => !isDevFile(p))).toEqual([]);
+    expect(["index.html", "steam.json", "src/tools/a.js", "src/docs.js", "lang/pt.txt"].filter(isDevFile)).toEqual([]);
+  });
+  it("tira comentário de shader sem tocar em URL nem em código", () => {
+    const js = 'const a="http://x.com/; // nao";const s=`\n  // some\n  vec3 p; // pos x\n  float u;\n`;const w=`\n  fetch("//cdn");\n  // fim`;';
+    expect(stripShaderComments(js)).toBe('const a="http://x.com/; // nao";const s=`\n\n  vec3 p;\n  float u;\n`;const w=`\n  fetch("//cdn");\n  // fim`;');
+  });
+  it("comentário de HTML e de código somem no build", async () => {
+    const r = await run([{ path: "index.html", content: "<!-- segredo --><script>/* nota */ var x = 1; // outra\n</script>" }]);
+    expect(r.files[0].content).not.toMatch(/segredo|nota|outra/);
   });
 });
 
