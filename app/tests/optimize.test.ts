@@ -101,6 +101,21 @@ describe("módulos ES", () => {
   });
 });
 
+describe("import() com caminho montado", () => {
+  it("import(`./lang/${x}.js`) entra no bundle sem listar pasta", async () => {
+    const r = await run([
+      { path: "index.html", content: '<script type="module" src="src/i18n.js"></script>' },
+      { path: "src/i18n.js", content: "export const load = async (l) => (await import(`./lang/${l}.js`)).default; globalThis.load = load;" },
+      { path: "src/lang/pt.js", content: 'export default "ola-pt";' },
+      { path: "src/lang/en.js", content: 'export default "hello-en";' },
+    ]);
+    const all = r.files.map((f) => f.content).join("\n");
+    expect(all).toContain("ola-pt");
+    expect(all).toContain("hello-en");
+    expect(r.warnings).toEqual([]);
+  });
+});
+
 describe("falhas", () => {
   it("erro de sintaxe vira OptError claro com o arquivo", async () => {
     const bad = [{ path: "index.html", content: `<script src="a.js"></script>` }, { path: "a.js", content: `function (` }];

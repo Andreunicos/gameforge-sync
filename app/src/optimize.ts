@@ -134,6 +134,21 @@ function tokens(html: string): Tok[] {
   });
 }
 
+/**
+ * `import(`./lang/${x}.js`)` faria o esbuild listar a pasta no disco (no app não há disco: "Cannot read directory").
+ * Vira um switch com os arquivos da sala que casam, e todos entram no bundle.
+ */
+function expandDynamicImports(code: string, importer: string, paths: string[]) {
+  return code.replace(/\bimport\(\s*`(\.{1,2}\/[^`$]*)\$\{([^{}`]*)\}([^`$]*)`\s*\)/g, (_, head: string, expr: string, tail: string) => {
+    const cases = paths
+      .map((p) => relFrom(importer, p))
+      .map((r) => (r.startsWith("../") ? r : `./${r}`))
+      .filter((r) => r.length >= head.length + tail.length && r.startsWith(head) && r.endsWith(tail))
+      .map((r) => `case ${JSON.stringify(r)}: return import(${JSON.stringify(r)});`);
+    return `((p) => { switch (p) { ${cases.join(" ")} default: return Promise.reject(new Error("módulo não encontrado: " + p)); } })(\`${head}\${${expr}}${tail}\`)`;
+  });
+}
+
 const isJsType = (t: string | null) => t === null || t === "" || /^(text|application)\/(x-)?(java|ecma)script$/i.test(t) || t === "module";
 
 export async function optimizeFiles(input: OptFile[], opts: OptOptions, deps: OptDeps): Promise<OptResult> {
@@ -155,7 +170,8 @@ export async function optimizeFiles(input: OptFile[], opts: OptOptions, deps: Op
   const fail = (what: string, e: unknown): never => {
     const er = (e as { errors?: { text: string; location?: { line: number } | null }[] }).errors?.[0];
     const msg = er ? `${er.text}${er.location ? ` (linha ${er.location.line})` : ""}` : e instanceof Error ? e.message : String(e);
-    throw new OptError(`Não consegui otimizar ${what}: ${msg}`);
+    const hint = /Cannot read directory/.test(msg) ? ' Há um import() de caminho montado com "+": troque por import(`./pasta/${nome}.js`).' : "";
+    throw new OptError(`Não consegui otimizar ${what}: ${msg}${hint}`);
   };
 
   // download com cache (uma tentativa por endereço; falha vira aviso uma vez)
@@ -276,7 +292,7 @@ export async function optimizeFiles(input: OptFile[], opts: OptOptions, deps: Op
             return { path: spec, external: true };
           });
           b.onLoad({ filter: /.*/, namespace: "gfs" }, (a) => ({
-            contents: read(a.path) ?? "",
+            contents: expandDynamicImports(read(a.path) ?? "", a.path, [...out.keys()].filter((p) => /\.(m?js|ts|json)$/i.test(p))),
             loader: /\.json$/i.test(a.path) ? "json" : /\.tsx?$/i.test(a.path) ? "ts" : "js",
           }));
           b.onLoad({ filter: /.*/, namespace: "lib" }, async (a) => ({
