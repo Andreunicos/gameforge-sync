@@ -4,7 +4,7 @@ import { join, relative } from "node:path";
 import vm from "node:vm";
 import * as esbuild from "esbuild-wasm";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { isDevFile, stripShaderComments, LIB_HOSTS, OptError, downloadLib, libPath, optimizeFiles, type OptFile, type OptResult } from "../src/optimize";
+import { isDevFile, stripStringComments, LIB_HOSTS, OptError, downloadLib, libPath, optimizeFiles, type OptFile, type OptResult } from "../src/optimize";
 
 beforeAll(async () => {
   await esbuild.initialize({});
@@ -121,9 +121,17 @@ describe("o que não vai no jogo", () => {
     expect(["GDD.md", "CLAUDE.md", "docs/a.png", "tools/x.mjs", "a/b.py"].filter((p) => !isDevFile(p))).toEqual([]);
     expect(["index.html", "steam.json", "src/tools/a.js", "src/docs.js", "lang/pt.txt"].filter(isDevFile)).toEqual([]);
   });
-  it("tira comentário de shader sem tocar em URL nem em código", () => {
-    const js = 'const a="http://x.com/; // nao";const s=`\n  // some\n  vec3 p; // pos x\n  float u;\n`;const w=`\n  fetch("//cdn");\n  // fim`;';
-    expect(stripShaderComments(js)).toBe('const a="http://x.com/; // nao";const s=`\n\n  vec3 p;\n  float u;\n`;const w=`\n  fetch("//cdn");\n  // fim`;');
+  it("tira comentários dentro de textos de shader e CSS, sem tocar em endereço nem em ${}", () => {
+    const shader = "const s=`\nuniform float t; // tempo\n// linha inteira\nvec3 p = v; /* bloco */\nfloat n = ${N}.0; // usa ${N}\n`;";
+    expect(stripStringComments(shader)).toBe("const s=`\nuniform float t; \n\nvec3 p = v;  \nfloat n = ${N}.0; // usa ${N}\n`;");
+    const css = "el.innerHTML=`<style>\n/* nota */\na{background:url(//cdn/x.png)}\n</style>`;";
+    expect(stripStringComments(css)).toBe("el.innerHTML=`<style>\n \na{background:url(//cdn/x.png)}\n</style>`;");
+    const text = 'const u="http://x.com/a; // nao";const m=`fala: // isto\ne /* isto */ fica`;';
+    expect(stripStringComments(text)).toBe(text);
+  });
+  it("TypeScript que sobrou não vai para o jogo", async () => {
+    const r = await run([{ path: "index.html", content: "<p>" }, { path: "src/types.ts", content: "/** nota */ export interface A {}" }]);
+    expect(r.files.map((f) => f.path)).toEqual(["index.html"]);
   });
   it("comentário de HTML e de código somem no build", async () => {
     const r = await run([{ path: "index.html", content: "<!-- segredo --><script>/* nota */ var x = 1; // outra\n</script>" }]);

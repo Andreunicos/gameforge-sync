@@ -18,6 +18,7 @@
  *  - `<script src="https://cdn...">` e `<link rel=stylesheet href="https://cdn...">`: baixados para _libs/<host>/<caminho>
  *    e a referência reescrita (o jogo roda offline). Falhou? Aviso e segue sem embutir.
  */
+import { parser } from "@lezer/javascript";
 import type * as EB from "esbuild-wasm";
 import { resolvePath } from "./preview";
 
@@ -57,12 +58,53 @@ export class OptError extends Error {}
 /** Anotações e ferramentas do time: ficam na sala, nunca vão dentro do jogo (vale para todo BUILD). */
 export const isDevFile = (path: string) => /\.(md|py|ps1|sh|bat|cmd)$/i.test(path) || /^(docs|tools)\//i.test(path);
 
-/**
- * O minificador não mexe em texto entre crases, onde moram os shaders (e seus comentários).
- * No código minificado só há linha indentada dentro desses textos, então é só nelas que mexemos.
- */
-export const stripShaderComments = (js: string) =>
-  js.replace(/^[ \t]+\/\/[^\n`]*$/gm, "").replace(/^([ \t]+[^\n`"'/]*;)[ \t]*\/\/[^\n`]*$/gm, "$1");
+// Texto entre crases que é shader (GLSL) ou CSS/HTML: o minificador não mexe nele, e os comentários iriam junto.
+const GLSL = /\bgl_[A-Z]|\bvoid\s+main\b|#include <|\b(uniform|varying)\s+\w+\s+\w+|\b(float|vec[234])\s+\w+\s*[=;]|\bvec[234]\s*\(/;
+const CSS_HTML = /[{][^{}]*[a-z-]+\s*:[^{}]*[}]|<\/[a-z]+>/i;
+
+function cleanText(text: string) {
+  const glsl = GLSL.test(text);
+  if (!glsl && !CSS_HTML.test(text)) return text;
+  // Comentário que contém um ${…} (\0) fica: tirar mudaria o que o código avalia.
+  const drop = (m: string, keep = "") => (m.includes("\0") ? m : keep);
+  let out = text.replace(/\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->/g, (m) => drop(m, " "));
+  // "//" só é comentário no shader; no CSS/HTML faz parte de endereço.
+  if (glsl) out = out.replace(/(^|[\s;{}),])(\/\/[^\n]*)/gm, (m, before: string, c: string) => (c.includes("\0") ? m : before));
+  return out;
+}
+
+/** Tira os comentários que estão dentro de textos entre crases (shaders, CSS e HTML montados no código). */
+export function stripStringComments(js: string) {
+  if (!js.includes("`")) return js;
+  const edits: [number, number, string][] = [];
+  parser.parse(js).iterate({
+    enter(n) {
+      if (n.name !== "TemplateString") return;
+      const holes: string[] = [];
+      let body = "";
+      let last = n.from + 1;
+      for (let c = n.node.firstChild; c; c = c.nextSibling) {
+        if (c.name !== "Interpolation") continue;
+        body += `${js.slice(last, c.from)}\0${holes.push(js.slice(c.from, c.to)) - 1}\0`;
+        last = c.to;
+      }
+      body += js.slice(last, n.to - 1);
+      // Só textos de várias linhas: numa linha só não há onde o comentário terminar.
+      if (!body.includes("\n")) return;
+      const clean = cleanText(body);
+      if (clean === body) return;
+      edits.push([n.from + 1, n.to - 1, clean.replace(/\0(\d+)\0/g, (_, i: string) => holes[+i])]);
+      return false;
+    },
+  });
+  let out = "";
+  let last = 0;
+  for (const [from, to, text] of edits) {
+    out += js.slice(last, from) + text;
+    last = to;
+  }
+  return out + js.slice(last);
+}
 
 const enc = new TextEncoder();
 const bytes = (s: string) => enc.encode(s).length;
@@ -336,7 +378,7 @@ export async function optimizeFiles(input: OptFile[], opts: OptOptions, deps: Op
       for (const o of r.outputFiles ?? []) {
         const name = rel(o.path);
         if (name.endsWith(".map")) maps.push({ name, content: o.text });
-        else newFiles.set(name, /\.m?js$/.test(name) ? stripShaderComments(o.text) : o.text);
+        else newFiles.set(name, /\.m?js$/.test(name) ? stripStringComments(o.text) : o.text);
       }
       for (const [file, o] of Object.entries(r.metafile!.outputs)) {
         if (o.entryPoint) built.set(o.entryPoint.replace(/^gfs:/, ""), rel(file));
@@ -427,7 +469,8 @@ export async function optimizeFiles(input: OptFile[], opts: OptOptions, deps: Op
 
   const result = new Map<string, string>();
   for (const [p, c] of out) {
-    if (dropped.has(p)) continue;
+    // TypeScript que sobrou não roda no navegador (o que era usado entrou no bundle): só levaria comentários.
+    if (dropped.has(p) || /\.tsx?$/i.test(p)) continue;
     if (finalHtml.has(p)) {
       result.set(p, finalHtml.get(p)!);
       continue;
@@ -438,7 +481,7 @@ export async function optimizeFiles(input: OptFile[], opts: OptOptions, deps: Op
         if (cssFiles.includes(p)) result.set(p, await minCss(c, p));
         else {
           const m = await esbuild.transform(c, { minify: true, loader: "js", legalComments: "inline", sourcefile: p, sourcemap: opts.sourcemap ? "external" : false });
-          result.set(p, stripShaderComments(m.code));
+          result.set(p, stripStringComments(m.code));
           if (opts.sourcemap && m.map) maps.push({ name: `${p}.map`, content: m.map });
         }
         minified++;
