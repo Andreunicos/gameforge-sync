@@ -1,7 +1,13 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
-import "@fontsource/jersey-10";
+import "@fontsource/schibsted-grotesk/400";
+import "@fontsource/schibsted-grotesk/600";
+import "@fontsource/schibsted-grotesk/700";
+import "@fontsource/big-shoulders-display/700";
+import "@fontsource/big-shoulders-display/800";
+import "@fontsource/jetbrains-mono/400";
+import "@fontsource/jetbrains-mono/500";
 import "./styles.css";
 
 if (import.meta.env.PROD) {

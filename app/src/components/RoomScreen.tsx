@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Wolf } from "./Art";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { User } from "firebase/auth";
 import { join } from "@tauri-apps/api/path";
@@ -318,6 +319,7 @@ function Workspace({ user, room, sync }: { user: User; room: Room; sync: RoomSyn
         <button className="ghost icon" title="Voltar às salas" onClick={() => go({ name: "rooms" })}>
           ←
         </button>
+        <Wolf size={22} />
         <span className="room-name ellipsis">{room.name}</span>
         {readOnly && <span className="writes">só leitura</span>}
         <span className="grow" />

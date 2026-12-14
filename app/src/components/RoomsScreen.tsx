@@ -6,7 +6,7 @@ import { createRoom, deleteRoom, joinWithCode, watchMyRooms } from "../rooms";
 import type { Room, RoomKind } from "../types";
 import { addFolder, folderOf, groupRooms, loadFolders, moveRoom, removeFolder, renameFolder, saveFolders, toggleFolder, type RoomFolders } from "../roomFolders";
 import { Brand } from "./Brand";
-import { CartIcon, TrashIcon } from "./PixelArt";
+import { RoomIcon, TrashIcon } from "./Art";
 
 const ROLE_LABEL = { owner: "dono", editor: "editor", viewer: "espectador" } as const;
 
@@ -70,7 +70,7 @@ Somem os arquivos de código, a atividade e o convite. Não dá para desfazer.
   const roomRow = (r: Room) => (
     <div key={r.id} className="room-row">
       <button className="room-item" onClick={() => go({ name: "room", id: r.id })} disabled={deleting === r.id}>
-        <CartIcon seed={r.id} />
+        <RoomIcon seed={r.id} />
         <span className="grow ellipsis" style={{ fontWeight: 600 }}>
           {deleting === r.id ? `Apagando ${r.name}…` : r.name}
         </span>

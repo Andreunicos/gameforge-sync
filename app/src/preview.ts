@@ -95,7 +95,7 @@ export function buildPreview(input: PreviewInput): { html: string; warnings: str
   const entry = (input.entry && input.paths.includes(input.entry) ? input.entry : null) ?? findEntry(input.paths);
   if (!entry) {
     return {
-      html: `<!doctype html><body style="font-family:system-ui;color:#9a8fb0;background:#120f19;display:grid;place-items:center;height:100vh;margin:0"><p style="text-align:center;padding:20px">O jogo aparece aqui quando a sala tiver um <b style="color:#ffb26b">index.html</b>.</p></body>`,
+      html: `<!doctype html><body style="font-family:system-ui;color:#a3b0bf;background:#0e131a;display:grid;place-items:center;height:100vh;margin:0"><p style="text-align:center;padding:20px">O jogo aparece aqui quando a sala tiver um <b style="color:#ff6a2b">index.html</b>.</p></body>`,
       warnings,
     };
   }

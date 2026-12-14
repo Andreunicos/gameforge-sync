@@ -7,7 +7,6 @@ import { LoginScreen } from "./components/LoginScreen";
 import { RoomsScreen } from "./components/RoomsScreen";
 import { RoomScreen } from "./components/RoomScreen";
 import { Brand } from "./components/Brand";
-import { PixelBackdrop } from "./components/PixelBackdrop";
 import { ALLOWED_EMAILS } from "./config";
 import { logout } from "./auth";
 import { useDiversionSync } from "./diversionSync";
@@ -55,7 +54,7 @@ export function Home() {
   const inRoom = !!user && ALLOWED_EMAILS.includes(user.email ?? "") && route.name === "room";
   return (
     <>
-      {!inRoom && <PixelBackdrop />}
+      {!inRoom && <div className="backdrop" />}
       {screen()}
     </>
   );

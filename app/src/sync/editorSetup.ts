@@ -117,7 +117,7 @@ const theme = EditorView.theme({
     top: "-1.35em",
     left: "-2px",
     background: "var(--c)",
-    color: "#16131f",
+    color: "#0e131a",
     fontSize: "10.5px",
     fontWeight: "700",
     fontFamily: "system-ui, sans-serif",

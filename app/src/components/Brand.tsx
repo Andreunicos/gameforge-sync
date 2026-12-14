@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { APP_VERSION } from "../config";
 import { canUpdate, checkAndInstall, onUpdate, updateState } from "../updater";
-import { LogoAnvil } from "./PixelArt";
+import { Wolf } from "./Art";
 
 const LABEL = {
   idle: "Verificar atualização",
@@ -17,11 +17,12 @@ export function Brand({ subtitle }: { subtitle?: string }) {
   const u = useSyncExternalStore(onUpdate, updateState);
   return (
     <div className="brand">
-      <LogoAnvil />
-      <div className="grow">
+      <Wolf size={84} />
+      <div>
         <h1>
           GameForge <span>Sync</span>
         </h1>
+        <div className="by">by Wolforge</div>
         <p>{subtitle ?? `Jogos HTML5 feitos a várias mãos (e vários Claudes) · v${APP_VERSION}`}</p>
         {canUpdate() && (
           <div className="row" style={{ marginTop: 6 }}>
