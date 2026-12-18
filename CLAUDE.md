@@ -11,7 +11,7 @@ Estrutura do repo (`Andreunicos/gameforge-sync`, público):
   - `src/sync/session.ts` — um `FileSession` por arquivo aberto: base+versão, grava após 2 s numa transação que só passa se a versão remota == base; versão nova de outro → merge de 3 vias (`sync/merge.ts`, linhas, marcadores estilo git).
   - `src/sync/roomSync.ts` — listener de `rooms/{id}/files`, sessões, criar/apagar/importar pasta, atividade (edição logada no máx. a cada 3 min por arquivo).
   - `src/sync/presence.ts` — presença/cursores no Realtime DB (`presence/{room}/{uid}`), cursores remotos via `sync/editorSetup.ts`.
-  - `src/preview.ts` — monta o srcdoc: scripts/CSS da sala inline, módulos ES viram data: URLs, `<base href>` = `room.assetsBase`, localStorage em memória, console → postMessage.
+  - `src/preview.ts` — monta o srcdoc: scripts/CSS da sala inline, módulos ES viram UM data: URL cada, no importmap da página (imports apontam para `gfs://m/<caminho>`; o build standalone ainda usa data: URL dentro do importador; jogo de 22 MB de JS: página de 64→21 MB, build 750→175 ms; ciclos funcionam); mudar .md/.txt/docs/tools/.gfs não reinicia o jogo; a troca esvazia o iframe antes; `ErrorBoundary` no main.tsx, `<base href>` = `room.assetsBase`, localStorage em memória, console → postMessage.
   - Versão única em `app/package.json` (o `tauri.conf.json` aponta para ele).
 - `firebase/firestore.rules`, `firebase/database.rules.json` — porteiro (membros, papéis, versão +1, convites). Deploy: `npx firebase-tools deploy --only firestore:rules,database` na raiz.
 - `.github/workflows/release.yml` — tag `v*` → tauri-action (Windows/NSIS) → Release + `latest.json` assinado.

@@ -100,6 +100,11 @@ export function buildPreview(input: PreviewInput): { html: string; warnings: str
     };
   }
 
+  // Preview: cada módulo vira UM data: URL no importmap da página e os imports apontam para uma chave curta (gfs://m/caminho).
+  // Sem isso o URL de cada módulo era copiado dentro de todo módulo que o importa (jogo de 22 MB de JS virava 64 MB de página).
+  // Build standalone mantém o formato antigo (data: URL dentro do importador), que não depende de importmap.
+  const useMap = !input.standalone;
+  const imap: Record<string, string> = {};
   const moduleCache = new Map<string, string>();
   // Nome solto ("three", "@x/y", "three/addons/..."): quem resolve é o importmap do index.html, que continua na página.
   let mapKeys: string[] = [];
@@ -114,6 +119,8 @@ export function buildPreview(input: PreviewInput): { html: string; warnings: str
       warnings.push(`Import circular em ${path}: o preview não resolve ciclos entre módulos.`);
       return null;
     }
+    const key = "gfs://m/" + path.split("/").map((x) => encodeURIComponent(x)).join("/").replace(/'/g, "%27");
+    if (useMap) moduleCache.set(path, key); // marcado antes de ler os imports: ciclo entre módulos passa a funcionar
     const rewritten = rewriteNav(code).replace(IMPORT_RE, (all, head: string, q: string, spec: string) => {
       if (isBare(spec)) {
         if (!mapped(spec)) warnings.push(`${path}: "${spec}" não está no importmap do index.html.`);
@@ -130,6 +137,10 @@ export function buildPreview(input: PreviewInput): { html: string; warnings: str
     });
     // encodeURIComponent não escapa ' : sem o replace, um import com aspas simples quebra quando o módulo tem apóstrofo.
     const url = "data:text/javascript;charset=utf-8," + encodeURIComponent(rewritten + `\n//# sourceURL=${path}`).replace(/'/g, "%27");
+    if (useMap) {
+      imap[key] = url;
+      return key;
+    }
     moduleCache.set(path, url);
     return url;
   };
@@ -147,7 +158,10 @@ export function buildPreview(input: PreviewInput): { html: string; warnings: str
     const isModule = s.getAttribute("type") === "module";
     if (isModule) {
       const url = moduleUrl(target, []);
-      if (url) s.setAttribute("src", url);
+      if (url && useMap) {
+        s.removeAttribute("src");
+        s.textContent = `import "${url}";`;
+      } else if (url) s.setAttribute("src", url);
       else warnings.push(`index: não achei ${target} na sala.`);
       continue;
     }
@@ -203,6 +217,21 @@ export function buildPreview(input: PreviewInput): { html: string; warnings: str
   const pre = doc.createElement("script");
   pre.textContent = shim(input.storage ?? {}, root, !!input.muted);
   head.prepend(pre);
+  if (Object.keys(imap).length) {
+    // junta no importmap do próprio jogo (se houver) ou cria um logo depois do shim, antes de qualquer módulo
+    const own = doc.querySelector('script[type="importmap"]:not([src])');
+    let cfg: { imports?: Record<string, string> } = {};
+    try {
+      cfg = JSON.parse(own?.textContent ?? "{}");
+    } catch {
+      /* importmap inválido: o navegador já mostra o erro; o preview segue com o dele */
+    }
+    cfg.imports = { ...(cfg.imports ?? {}), ...imap };
+    const map = own ?? doc.createElement("script");
+    map.setAttribute("type", "importmap");
+    map.textContent = JSON.stringify(cfg);
+    if (!own) pre.after(map);
+  }
 
   return { html: "<!doctype html>\n" + doc.documentElement.outerHTML, warnings };
 }

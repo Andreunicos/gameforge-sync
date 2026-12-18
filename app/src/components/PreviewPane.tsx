@@ -30,6 +30,9 @@ interface LogLine {
 // Junta várias mudanças seguidas num reload só, para o jogo não piscar a cada tecla.
 const RELOAD_DEBOUNCE_MS = 1500;
 
+// Anotações, ferramentas e arquivos de apoio nunca entram no jogo do preview: mexer neles não reinicia o jogo.
+const NOT_GAME = /\.(md|txt|py|ps1|sh|bat|cmd)$|^(docs|tools|traducao|\.gfs)\//i;
+
 /** `onConsole`: texto do .gfs/CONSOLE.md (erros desde o último recarregamento), só quando ele muda. */
 // memo: a sala re-renderiza a cada mudança de presença; o preview só quando as props (sala, onConsole) mudam.
 export const PreviewPane = memo(function PreviewPane({ sync, room, onConsole }: { sync: RoomSync; room: Room; onConsole?: (md: string) => void }) {
@@ -126,6 +129,7 @@ export const PreviewPane = memo(function PreviewPane({ sync, room, onConsole }: 
     }
   };
   const timer = useRef<number | undefined>(undefined);
+  const swapTimer = useRef<number | undefined>(undefined);
   const pendingLogs = useRef<LogLine[]>([]);
   const logTimer = useRef<number | undefined>(undefined);
   const autoRef = useRef(auto);
@@ -181,18 +185,26 @@ export const PreviewPane = memo(function PreviewPane({ sync, room, onConsole }: 
     if (frame.current) frame.current.srcdoc = html;
   }, [sync, room.assetsBase, entry, flushConsole]);
 
+  // Troca do jogo: esvazia o iframe antes (o jogo antigo para e solta a memória/GPU) e só depois monta o novo.
+  const swap = useCallback(() => {
+    if (frame.current) frame.current.srcdoc = "";
+    window.clearTimeout(swapTimer.current);
+    swapTimer.current = window.setTimeout(reload, 60);
+  }, [reload]);
+
   useEffect(() => {
     reload();
-    const off = sync.onContentChange(() => {
-      if (!autoRef.current) return;
+    const off = sync.onContentChange((path) => {
+      if (!autoRef.current || NOT_GAME.test(path)) return;
       window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(reload, RELOAD_DEBOUNCE_MS);
+      timer.current = window.setTimeout(swap, RELOAD_DEBOUNCE_MS);
     });
     return () => {
       off();
       window.clearTimeout(timer.current);
+      window.clearTimeout(swapTimer.current);
     };
-  }, [sync, reload]);
+  }, [sync, reload, swap]);
 
   useEffect(() => () => window.clearTimeout(mdTimer.current), []);
 
@@ -238,7 +250,7 @@ export const PreviewPane = memo(function PreviewPane({ sync, room, onConsole }: 
           className="ghost icon"
           onClick={() => {
             if (current && current !== home) setCurrent(null);
-            else reload();
+            else swap();
           }}
           title="Recomeçar o jogo da página inicial"
         >
